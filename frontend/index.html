@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="preload" as="image" href="/loader-logo.png" fetchpriority="high" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Fast2Care Pharmacy, Laboratory & Diagnostics Center at Rafin Dan Nana, Gwarzo Road (Rijiyar Zaki), Opposite Season 7, next to Zeen Noor Hotel, Kano. 1–4 hour lab results, clear Naira prices, and genuine pharmacy care."
+    />
+    <meta name="theme-color" content="#0F163B" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <title>Fast2Care — Pharmacy, Laboratory &amp; Diagnostics Center | Kano</title>
+    <style>
+      #f2c-boot-loader {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background:
+          radial-gradient(circle at 22% 20%, rgba(22, 184, 98, 0.14), transparent 45%),
+          radial-gradient(circle at 78% 78%, rgba(8, 145, 178, 0.12), transparent 48%),
+          linear-gradient(160deg, #f4f8fb 0%, #eaf3f7 100%);
+        transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1), visibility 380ms ease;
+      }
+
+      #f2c-boot-loader.is-exiting {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+
+      .f2c-boot-card {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 18px;
+        padding: 32px 38px 28px;
+        border-radius: 28px;
+        background: rgba(255, 255, 255, 0.78);
+        backdrop-filter: blur(22px) saturate(165%);
+        -webkit-backdrop-filter: blur(22px) saturate(165%);
+        border: 1px solid rgba(30, 40, 109, 0.1);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.95),
+          0 26px 58px -20px rgba(15, 22, 59, 0.16);
+        transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      #f2c-boot-loader.is-exiting .f2c-boot-card {
+        transform: scale(0.96) translateY(6px);
+      }
+
+      .f2c-boot-orb {
+        position: relative;
+        width: 108px;
+        height: 108px;
+        display: grid;
+        place-items: center;
+      }
+
+      .f2c-boot-orb::before {
+        content: '';
+        position: absolute;
+        inset: -6px;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(22, 184, 98, 0.2), transparent 68%);
+        animation: f2cPulseHalo 2.1s ease-in-out infinite;
+      }
+
+      .f2c-boot-ring {
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        border: 2.5px solid rgba(30, 40, 109, 0.1);
+        border-top-color: #16b862;
+        border-right-color: #1e286d;
+        animation: f2cSpin 1.05s cubic-bezier(0.55, 0.18, 0.45, 0.85) infinite;
+      }
+
+      .f2c-boot-emblem {
+        position: relative;
+        z-index: 1;
+        width: 88px;
+        height: 88px;
+        border-radius: 50%;
+        background: #ffffff;
+        box-shadow:
+          0 10px 24px -10px rgba(15, 22, 59, 0.18),
+          0 0 0 1px rgba(30, 40, 109, 0.08);
+        display: grid;
+        place-items: center;
+        padding: 12px;
+      }
+
+      .f2c-boot-emblem img {
+        width: 64px;
+        height: auto;
+        display: block;
+        object-fit: contain;
+      }
+
+      .f2c-boot-brand {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        text-align: center;
+        font-family: 'Plus Jakarta Sans', Inter, system-ui, -apple-system, sans-serif;
+      }
+
+      .f2c-boot-title {
+        font-size: 23px;
+        font-weight: 800;
+        letter-spacing: -0.03em;
+        color: #0f163b;
+        line-height: 1.1;
+      }
+
+      .f2c-boot-title span {
+        color: #058743;
+      }
+
+      .f2c-boot-sub {
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        color: #42526e;
+      }
+
+      .f2c-boot-bar {
+        width: 148px;
+        height: 4px;
+        border-radius: 999px;
+        background: rgba(30, 40, 109, 0.1);
+        overflow: hidden;
+        position: relative;
+      }
+
+      .f2c-boot-bar-fill {
+        display: block;
+        width: 56%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #1e286d, #0891b2, #16b862);
+        animation: f2cBarSlide 1.25s ease-in-out infinite;
+      }
+
+      @keyframes f2cSpin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @keyframes f2cPulseHalo {
+        0%,
+        100% {
+          transform: scale(0.95);
+          opacity: 0.65;
+        }
+        50% {
+          transform: scale(1.06);
+          opacity: 1;
+        }
+      }
+
+      @keyframes f2cBarSlide {
+        0% {
+          transform: translateX(-100%);
+        }
+        100% {
+          transform: translateX(200%);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .f2c-boot-ring,
+        .f2c-boot-orb::before,
+        .f2c-boot-bar-fill {
+          animation: none;
+        }
+        .f2c-boot-bar-fill {
+          width: 100%;
+        }
+      }
+    </style>
+    <noscript>
+      <style>
+        #f2c-boot-loader {
+          display: none !important;
+        }
+      </style>
+    </noscript>
+  </head>
+  <body>
+    <div id="f2c-boot-loader" role="status" aria-live="polite" aria-label="Loading Fast2Care">
+      <div class="f2c-boot-card">
+        <div class="f2c-boot-orb">
+          <span class="f2c-boot-ring" aria-hidden="true"></span>
+          <span class="f2c-boot-emblem">
+            <img
+              src="/loader-logo.png"
+              alt="Fast2Care logo"
+              width="64"
+              height="50"
+              fetchpriority="high"
+            />
+          </span>
+        </div>
+        <div class="f2c-boot-brand">
+          <span class="f2c-boot-title">Fast<span>2</span>Care</span>
+          <span class="f2c-boot-sub">PHARMACY · LAB · CLINIC</span>
+        </div>
+        <div class="f2c-boot-bar" aria-hidden="true">
+          <span class="f2c-boot-bar-fill"></span>
+        </div>
+      </div>
+    </div>
+
+    <div id="root"></div>
+    <script>
+      window.setTimeout(function () {
+        var el = document.getElementById('f2c-boot-loader');
+        if (el) {
+          el.classList.add('is-exiting');
+          window.setTimeout(function () {
+            if (el.parentNode) el.parentNode.removeChild(el);
+          }, 420);
+        }
+      }, 3800);
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

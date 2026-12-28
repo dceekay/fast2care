@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+build/
+
+# Environment & secrets (keep .env.example)
+.env
+.env.local
+.env.*.local
+
+# Deployment & tooling caches
+.vercel/
+*.tsbuildinfo
+*.log
+npm-debug.log*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

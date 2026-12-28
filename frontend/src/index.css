@@ -1,0 +1,112 @@
+:root {
+  /* Extracted Fast2Care Brand & Upgraded Clinical Palette */
+  --brand-navy: #1E286D;
+  --brand-navy-deep: #0F163B;
+  --brand-navy-soft: #2C3A8C;
+  --brand-emerald: #058743;
+  --brand-emerald-vivid: #16B862;
+  --brand-emerald-tint: #E7F8EE;
+  --health-cyan: #0891B2;
+  --health-cyan-tint: #E6F6FA;
+  --accent-amber: #E86F2C;
+  --accent-amber-tint: #FEF1E8;
+
+  /* Surfaces & Selective Clinical Glassmorphism */
+  --bg-canvas: #FAF8F4;
+  --bg-warm: #F5F2EB;
+  --bg-warm-card: #FCFBF8;
+  --bg-chapter-alt: #F5F2EB;
+  --bg-surface: #FFFFFF;
+  --glass-light: rgba(255, 255, 255, 0.82);
+  --glass-light-strong: rgba(255, 255, 255, 0.92);
+  --glass-border: rgba(255, 255, 255, 0.90);
+  --stroke-subtle: rgba(30, 40, 109, 0.10);
+  --stroke-strong: rgba(30, 40, 109, 0.18);
+
+  /* Clinical Ink Hierarchy (WCAG AA+ Verified) */
+  --ink-primary: #0F163B;
+  --ink-secondary: #42526E;
+  --ink-muted: #5B6B82;
+
+  /* Elevation & Specular Shadows */
+  --shadow-glass: 0 20px 48px -16px rgba(15, 22, 59, 0.10), 0 4px 14px -4px rgba(15, 22, 59, 0.05);
+  --shadow-glass-hover: 0 26px 56px -16px rgba(15, 22, 59, 0.16), 0 8px 20px -6px rgba(15, 22, 59, 0.08);
+  --shadow-float: 0 24px 52px -12px rgba(15, 22, 59, 0.22);
+
+  /* Typography Stack */
+  --font-display: 'Plus Jakarta Sans', ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-editorial: 'Instrument Serif', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Inter', ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Architectural Radii */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+
+  font-family: var(--font-sans);
+  color: var(--ink-primary);
+  background-color: var(--bg-canvas);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 104px;
+  overflow-x: clip;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  line-height: 1.6;
+  overflow-x: clip;
+}
+
+img {
+  max-width: 100%;
+  display: block;
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2.5px solid var(--brand-emerald-vivid);
+  outline-offset: 3px;
+}
+
+.mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}

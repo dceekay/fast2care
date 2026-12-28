@@ -1,0 +1,372 @@
+import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { PrintDocumentModal } from '../components/portal/PrintDocumentModal'
+import { Icon } from '../components/ui/Icon'
+import { useAuth } from '../context/useAuth'
+import { limsStore } from '../services/limsStore'
+import type { LabRequest, LabRequestStatus } from '../types/lims'
+import { evaluateFieldValue } from '../utils/clinicalFlags'
+
+type QueueFilter = 'all' | 'pending' | 'sample_collected' | 'pending_approval' | 'completed'
+
+export function LaboratoryPage() {
+  const { user, hasPermission } = useAuth()
+  const canApprove = hasPermission('lab.approve')
+  const canEnterResult = hasPermission('lab.result')
+
+  const [requests, setRequests] = useState<LabRequest[]>(() => limsStore.listRequests())
+  const [filter, setFilter] = useState<QueueFilter>('all')
+  const [activeReqId, setActiveReqId] = useState<string | null>(() => requests[0]?.id ?? null)
+
+  const [draftValues, setDraftValues] = useState<Record<string, string | number | boolean>>(() => ({
+    ...(requests[0]?.resultValues ?? {}),
+  }))
+  const [interpretation, setInterpretation] = useState<string>(
+    () => requests[0]?.interpretation ?? '',
+  )
+  const [technicianNote, setTechnicianNote] = useState<string>(
+    () => requests[0]?.technicianNote ?? '',
+  )
+  const [printReport, setPrintReport] = useState<LabRequest | null>(null)
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
+
+  const showToast = (type: 'ok' | 'err', text: string) => {
+    setToast({ type, text })
+    window.setTimeout(() => setToast((prev) => (prev?.text === text ? null : prev)), 3600)
+  }
+
+  const refreshAndSelect = (targetId?: string) => {
+    const fresh = limsStore.listRequests()
+    setRequests(fresh)
+    const chosen = fresh.find((r) => r.id === (targetId ?? activeReqId)) ?? fresh[0] ?? null
+    if (chosen) {
+      setActiveReqId(chosen.id)
+      setDraftValues({ ...chosen.resultValues })
+      setInterpretation(chosen.interpretation)
+      setTechnicianNote(chosen.technicianNote)
+    }
+  }
+
+  const selectOrder = (req: LabRequest) => {
+    setActiveReqId(req.id)
+    setDraftValues({ ...req.resultValues })
+    setInterpretation(req.interpretation)
+    setTechnicianNote(req.technicianNote)
+  }
+
+  const filteredRequests = useMemo(() => {
+    if (filter === 'all') return requests
+    if (filter === 'sample_collected') {
+      return requests.filter(
+        (r) => r.status === 'sample_collected' || r.status === 'in_progress',
+      )
+    }
+    return requests.filter((r) => r.status === filter)
+  }, [requests, filter])
+
+  const activeOrder = useMemo(
+    () => requests.find((r) => r.id === activeReqId) ?? null,
+    [requests, activeReqId],
+  )
+
+  const counts = useMemo(() => {
+    const c: Record<LabRequestStatus | 'all', number> = {
+      all: requests.length,
+      pending: 0,
+      sample_collected: 0,
+      in_progress: 0,
+      pending_approval: 0,
+      completed: 0,
+      cancelled: 0,
+    }
+    for (const r of requests) c[r.status] += 1
+    return c
+  }, [requests])
+
+  const handleMarkCollected = () => {
+    if (!user || !activeOrder) return
+    limsStore.markSampleCollected(activeOrder.id, user)
+    refreshAndSelect(activeOrder.id)
+    showToast('ok', `Sample marked collected for ${activeOrder.requestNumber}.`)
+  }
+
+  const handleSave = (mode: 'draft' | 'submit_for_approval' | 'approve_and_sign') => {
+    if (!user || !activeOrder) return
+    try {
+      const updated = limsStore.saveLabResults({
+        requestId: activeOrder.id,
+        resultValues: draftValues,
+        interpretation,
+        technicianNote,
+        mode,
+        actor: user,
+      })
+      refreshAndSelect(updated.id)
+      const label =
+        mode === 'approve_and_sign'
+          ? `Report ${updated.requestNumber} approved & signed! QR link is now live.`
+          : mode === 'submit_for_approval'
+            ? `Submitted ${updated.requestNumber} for MLS Scientist approval.`
+            : `Draft saved locally for ${updated.requestNumber}.`
+      showToast('ok', label)
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Unable to save results.')
+    }
+  }
+
+  return (
+    <div className="portal-page">
+      <div className="portal-page-header">
+        <div>
+          <p className="portal-kicker">MEDICAL LABORATORY BENCH</p>
+          <h1>Sample Queue &amp; Structured Result Entry</h1>
+          <p className="portal-sub">
+            Automatic reference-range flagging under the hood, simple structured entry on top.{' '}
+            {canApprove
+              ? 'You have MLS Sign-Off authority to publish verified QR reports.'
+              : 'Enter bench readings and submit for MLS Scientist sign-off.'}
+          </p>
+        </div>
+      </div>
+
+      {toast && (
+        <div className={toast.type === 'ok' ? 'portal-alert ok' : 'portal-alert err'} role="status">
+          <Icon name={toast.type === 'ok' ? 'check' : 'shieldCheck'} />
+          <span>{toast.text}</span>
+        </div>
+      )}
+
+      {/* Status Filter Tabs */}
+      <div className="studio-cat-pills" style={{ marginBottom: 18 }}>
+        {(
+          [
+            ['all', `All (${counts.all})`],
+            ['pending', `Pending Sample (${counts.pending})`],
+            ['sample_collected', `In Lab (${counts.sample_collected + counts.in_progress})`],
+            ['pending_approval', `Awaiting MLS (${counts.pending_approval})`],
+            ['completed', `Signed & Ready (${counts.completed})`],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            className={filter === key ? 'studio-cat-pill active' : 'studio-cat-pill'}
+            onClick={() => setFilter(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <div className="bench-layout">
+        {/* Left: Orders Queue */}
+        <div className="portal-card bench-queue-col">
+          <h2>Lab Queue ({filteredRequests.length})</h2>
+          {filteredRequests.length === 0 ? (
+            <p className="portal-sub">No orders in this status right now.</p>
+          ) : (
+            <div className="bench-queue-list">
+              {filteredRequests.map((req) => (
+                <button
+                  key={req.id}
+                  type="button"
+                  className={req.id === activeOrder?.id ? 'bench-order-btn active' : 'bench-order-btn'}
+                  onClick={() => selectOrder(req)}
+                >
+                  <div className="queue-top-tags">
+                    <span className="mono-num studio-code">{req.requestNumber}</span>
+                    <span className={`req-status-pill st-${req.status}`}>
+                      {req.status.replace(/_/g, ' ')}
+                    </span>
+                  </div>
+                  <strong>{req.patient.fullName}</strong>
+                  <span>{req.template.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Right: Structured Result Entry Sheet */}
+        <div className="portal-card bench-editor-col">
+          {!activeOrder ? (
+            <p className="portal-sub">Select a patient order from the left queue to enter results.</p>
+          ) : (
+            <>
+              <div className="bench-order-head">
+                <div>
+                  <span className="mono-num studio-code">{activeOrder.requestNumber}</span>
+                  <h2>{activeOrder.template.name}</h2>
+                  <p className="portal-sub">
+                    <strong>{activeOrder.patient.fullName}</strong> ({activeOrder.patient.mrn}) ·{' '}
+                    Specimen: {activeOrder.template.specimen}
+                  </p>
+                </div>
+
+                <div className="studio-card-actions">
+                  {activeOrder.status === 'pending' && canEnterResult && (
+                    <button
+                      type="button"
+                      className="btn-portal-ghost accent"
+                      onClick={handleMarkCollected}
+                    >
+                      Mark Sample Collected
+                    </button>
+                  )}
+                  {activeOrder.status === 'completed' && (
+                    <>
+                      <Link
+                        to={`/verify/lab/${encodeURIComponent(activeOrder.requestNumber)}`}
+                        className="btn-portal-ghost"
+                      >
+                        Public QR View
+                      </Link>
+                      <button
+                        type="button"
+                        className="btn-login-submit inline"
+                        onClick={() => setPrintReport(activeOrder)}
+                      >
+                        <Icon name="qr" />
+                        <span>Print A4 Report</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Structured Fields from Template */}
+              <div className="bench-fields-list">
+                {activeOrder.template.fields.map((field) => {
+                  const val = draftValues[field.key] ?? ''
+                  const evalFlag = evaluateFieldValue(val, field.referenceRange)
+                  return (
+                    <div key={field.key} className="bench-field-row">
+                      <div className="bench-field-meta">
+                        <label htmlFor={`res-${field.key}`}>{field.label}</label>
+                        <span className="mono-num bench-ref">
+                          {field.referenceRange ? `Ref: ${field.referenceRange}` : ''}
+                          {field.unit ? ` (${field.unit})` : ''}
+                        </span>
+                      </div>
+
+                      <div className="bench-field-input-wrap">
+                        {field.type === 'select' ? (
+                          <select
+                            id={`res-${field.key}`}
+                            value={String(val)}
+                            disabled={!canEnterResult}
+                            onChange={(e) =>
+                              setDraftValues((prev) => ({ ...prev, [field.key]: e.target.value }))
+                            }
+                          >
+                            <option value="">Select result…</option>
+                            {(field.options ?? []).map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        ) : field.type === 'textarea' ? (
+                          <textarea
+                            id={`res-${field.key}`}
+                            rows={2}
+                            value={String(val)}
+                            disabled={!canEnterResult}
+                            placeholder={field.placeholder || 'Enter bench observation…'}
+                            onChange={(e) =>
+                              setDraftValues((prev) => ({ ...prev, [field.key]: e.target.value }))
+                            }
+                          />
+                        ) : (
+                          <input
+                            id={`res-${field.key}`}
+                            type={field.type === 'number' ? 'number' : 'text'}
+                            step="any"
+                            value={String(val)}
+                            disabled={!canEnterResult}
+                            placeholder={field.placeholder || (field.unit ? `in ${field.unit}` : 'Enter value')}
+                            onChange={(e) =>
+                              setDraftValues((prev) => ({ ...prev, [field.key]: e.target.value }))
+                            }
+                          />
+                        )}
+
+                        {evalFlag.label && (
+                          <span className={`flag-pill flag-${evalFlag.level}`}>
+                            {evalFlag.label}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              <div className="reception-fields-grid" style={{ marginTop: 16 }}>
+                <div className="form-field">
+                  <label htmlFor="bench-interp">Clinical Interpretation (Shown on Report)</label>
+                  <textarea
+                    id="bench-interp"
+                    rows={2}
+                    value={interpretation}
+                    disabled={!canEnterResult}
+                    placeholder="e.g. All parameters within normal adult limits."
+                    onChange={(e) => setInterpretation(e.target.value)}
+                  />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="bench-note">Internal Lab Note (Staff Only)</label>
+                  <textarea
+                    id="bench-note"
+                    rows={2}
+                    value={technicianNote}
+                    disabled={!canEnterResult}
+                    placeholder="e.g. Repeat checked on analyzer."
+                    onChange={(e) => setTechnicianNote(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              {canEnterResult && (
+                <div className="bench-action-bar">
+                  <button
+                    type="button"
+                    className="btn-portal-ghost"
+                    onClick={() => handleSave('draft')}
+                  >
+                    Save Draft
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-portal-ghost accent"
+                    onClick={() => handleSave('submit_for_approval')}
+                  >
+                    Submit for MLS Approval
+                  </button>
+                  {canApprove && (
+                    <button
+                      type="button"
+                      className="btn-login-submit inline"
+                      onClick={() => handleSave('approve_and_sign')}
+                    >
+                      <Icon name="shieldCheck" />
+                      <span>Approve &amp; Sign Final Report</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      {printReport && (
+        <PrintDocumentModal
+          mode="report"
+          requests={[printReport]}
+          onClose={() => setPrintReport(null)}
+        />
+      )}
+    </div>
+  )
+}

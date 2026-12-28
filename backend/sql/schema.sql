@@ -1,0 +1,132 @@
+-- Fast2Care Pharmacy, Laboratory & Diagnostics Center — MySQL Schema
+
+CREATE TABLE IF NOT EXISTS staff_users (
+  id VARCHAR(64) PRIMARY KEY,
+  username VARCHAR(64) NOT NULL UNIQUE,
+  password_hash VARCHAR(255) NOT NULL,
+  full_name VARCHAR(160) NOT NULL,
+  phone VARCHAR(40) NOT NULL DEFAULT '',
+  role VARCHAR(32) NOT NULL,
+  permissions_json TEXT NOT NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS lab_templates (
+  id VARCHAR(64) PRIMARY KEY,
+  code VARCHAR(32) NOT NULL,
+  name VARCHAR(180) NOT NULL,
+  category VARCHAR(80) NOT NULL,
+  form_type VARCHAR(40) NOT NULL,
+  specimen VARCHAR(160) NOT NULL,
+  report_title VARCHAR(200) NOT NULL,
+  price_ngn INT NOT NULL DEFAULT 0,
+  turnaround_time VARCHAR(40) NOT NULL DEFAULT '2HRS',
+  fields_json LONGTEXT NOT NULL,
+  notes TEXT NOT NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS patients (
+  id VARCHAR(64) PRIMARY KEY,
+  mrn VARCHAR(40) NOT NULL UNIQUE,
+  full_name VARCHAR(160) NOT NULL,
+  gender VARCHAR(16) NOT NULL DEFAULT 'male',
+  age INT NULL,
+  phone VARCHAR(40) NOT NULL DEFAULT '',
+  address VARCHAR(200) NOT NULL DEFAULT 'Rijiyar Zaki, Kano',
+  referring_hospital VARCHAR(160) NOT NULL DEFAULT 'Walk-In Self Request',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS lab_requests (
+  id VARCHAR(64) PRIMARY KEY,
+  request_number VARCHAR(40) NOT NULL UNIQUE,
+  patient_id VARCHAR(64) NOT NULL,
+  template_id VARCHAR(64) NOT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'pending',
+  payment_method VARCHAR(24) NOT NULL DEFAULT 'cash',
+  discount_ngn INT NOT NULL DEFAULT 0,
+  clinical_notes TEXT NOT NULL,
+  referring_hospital VARCHAR(160) NOT NULL DEFAULT '',
+  result_values_json LONGTEXT NOT NULL,
+  interpretation TEXT NOT NULL,
+  technician_note TEXT NOT NULL,
+  critical_alerts_json TEXT NOT NULL,
+  recorded_by VARCHAR(160) NOT NULL,
+  prepared_by VARCHAR(160) NULL,
+  completed_by VARCHAR(160) NULL,
+  sample_collected_at DATETIME NULL,
+  completed_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_lab_req_status (status),
+  INDEX idx_lab_req_patient (patient_id),
+  CONSTRAINT fk_req_patient FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
+  CONSTRAINT fk_req_template FOREIGN KEY (template_id) REFERENCES lab_templates(id) ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS pharmacy_medicines (
+  id VARCHAR(64) PRIMARY KEY,
+  sku VARCHAR(40) NOT NULL,
+  barcode VARCHAR(64) NOT NULL DEFAULT '',
+  photo_data_url MEDIUMTEXT NULL,
+  name VARCHAR(180) NOT NULL,
+  category VARCHAR(80) NOT NULL,
+  unit VARCHAR(40) NOT NULL,
+  batch_number VARCHAR(64) NOT NULL,
+  expiry_date VARCHAR(20) NOT NULL,
+  nafdac_no VARCHAR(64) NOT NULL DEFAULT '',
+  stock_qty INT NOT NULL DEFAULT 0,
+  reorder_level INT NOT NULL DEFAULT 10,
+  cost_price_ngn INT NOT NULL DEFAULT 0,
+  selling_price_ngn INT NOT NULL DEFAULT 0,
+  discount_eligible TINYINT(1) NOT NULL DEFAULT 1,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_med_sku (sku),
+  INDEX idx_med_category (category)
+);
+
+CREATE TABLE IF NOT EXISTS pharmacy_sales (
+  id VARCHAR(64) PRIMARY KEY,
+  receipt_no VARCHAR(40) NOT NULL UNIQUE,
+  items_json LONGTEXT NOT NULL,
+  subtotal_ngn INT NOT NULL,
+  discount_ngn INT NOT NULL DEFAULT 0,
+  net_total_ngn INT NOT NULL,
+  payment_method VARCHAR(24) NOT NULL DEFAULT 'cash',
+  customer_name VARCHAR(160) NOT NULL DEFAULT 'Walk-In Customer',
+  customer_phone VARCHAR(40) NOT NULL DEFAULT '',
+  dispensed_by VARCHAR(160) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_sale_created (created_at)
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id VARCHAR(64) PRIMARY KEY,
+  category VARCHAR(32) NOT NULL,
+  severity VARCHAR(16) NOT NULL DEFAULT 'info',
+  actor_name VARCHAR(160) NOT NULL,
+  actor_role VARCHAR(32) NOT NULL,
+  action VARCHAR(120) NOT NULL,
+  summary TEXT NOT NULL,
+  amount_ngn INT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_audit_created (created_at)
+);
+
+CREATE TABLE IF NOT EXISTS audit_verdicts (
+  id VARCHAR(64) PRIMARY KEY,
+  target_type VARCHAR(32) NOT NULL,
+  target_id VARCHAR(64) NOT NULL,
+  target_label VARCHAR(200) NOT NULL,
+  status VARCHAR(24) NOT NULL,
+  expected_qty INT NULL,
+  counted_qty INT NULL,
+  variance INT NULL,
+  note TEXT NOT NULL,
+  auditor_name VARCHAR(160) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_audit_target (target_type, target_id)
+);
