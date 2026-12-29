@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Bell, BellRing, Moon, RefreshCw, Sun, Wifi, WifiOff } from 'lucide-react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import fast2careLogo from '../assets/fast2care-logo.png'
 import { Icon, type IconName } from '../components/ui/Icon'
 import { useAuth } from '../context/useAuth'
-import { apiBridge } from '../services/apiBridge'
+import { apiBridge, type AdminNotification } from '../services/apiBridge'
+import {
+  getNotificationSupport,
+  requestNotificationPermission,
+  sendAppNotification,
+  type NotificationSupportState,
+} from '../services/notifications'
 import { pharmacyDb } from '../services/pharmacyDb'
+import { limsStore } from '../services/limsStore'
+import { getCurrentPharmacyShift, touchPharmacyShift } from '../services/pharmacyShift'
 import { ROLE_LABELS, type PermissionKey } from '../types/lims'
 
 type PortalNavItem = {
@@ -38,7 +47,35 @@ export function PortalLayout({ children }: { children: ReactNode }) {
   )
   const [syncBadge, setSyncBadge] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
+  const [notifState, setNotifState] = useState<NotificationSupportState>(() =>
+    getNotificationSupport(),
+  )
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('f2c_portal_theme') === 'dark'
+    } catch {
+      return false
+    }
+  })
+  const [themeGlow, setThemeGlow] = useState(false)
+  const [showSignOutOptions, setShowSignOutOptions] = useState(false)
+  const [adminAlerts, setAdminAlerts] = useState<AdminNotification[]>([])
+  const [showAdminAlerts, setShowAdminAlerts] = useState(false)
   const syncingRef = useRef(false)
+
+  const toggleDarkMode = () => {
+    setThemeGlow(true)
+    window.setTimeout(() => setThemeGlow(false), 760)
+    setDarkMode((prev) => {
+      const next = !prev
+      try {
+        window.localStorage.setItem('f2c_portal_theme', next ? 'dark' : 'light')
+      } catch {
+        // Ignore storage error
+      }
+      return next
+    })
+  }
 
   const canSyncPharmacy = hasPermission('pharmacy.dispense')
 
@@ -47,13 +84,15 @@ export function PortalLayout({ children }: { children: ReactNode }) {
       if (typeof navigator !== 'undefined' && !navigator.onLine) return
       if (!apiBridge.getToken() || syncingRef.current) return
 
-      if (!force && canSyncPharmacy) {
+      if (!force) {
+        const pendingActivity = limsStore.getPendingActivityLogCount()
+        let pendingPharmacy = 0
         try {
-          const pending = await pharmacyDb.getPendingOutboxCount()
-          if (pending === 0) return
+          if (canSyncPharmacy) pendingPharmacy = await pharmacyDb.getPendingOutboxCount()
         } catch {
-          return
+          pendingPharmacy = 0
         }
+        if (pendingActivity === 0 && pendingPharmacy === 0) return
       }
 
       syncingRef.current = true
@@ -62,8 +101,16 @@ export function PortalLayout({ children }: { children: ReactNode }) {
         const res = await apiBridge.syncAllToMySql(canSyncPharmacy)
         if (res.syncedSales > 0 || res.syncedLogs > 0 || res.syncedVerdicts > 0 || force) {
           setSyncBadge(
-            `Auto-Synced (${res.syncedMedicines} meds · ${res.syncedSales} sales · ${res.syncedLogs} logs)`,
+            `Auto-Synced (${res.syncedMedicines} meds · ${res.syncedSales} sales)`,
           )
+          if (res.syncedSales > 0) {
+            void sendAppNotification({
+              title: 'Fast2Care Back Online & Synced',
+              body: `Synced ${res.syncedSales} offline sale(s) and ${res.syncedMedicines} stock items to MySQL.`,
+              tag: 'f2c-auto-sync',
+              url: '/portal/pharmacy',
+            })
+          }
           window.setTimeout(() => setSyncBadge(null), 4500)
         }
       } catch {
@@ -112,17 +159,122 @@ export function PortalLayout({ children }: { children: ReactNode }) {
     }
   }, [runAutoSync])
 
+  useEffect(() => {
+    if (user?.role !== 'pharmacist') return
+    const inactiveLimitMs = 30 * 60 * 1000
+    let lastWriteAt = 0
+
+    const recordActivity = () => {
+      const now = Date.now()
+      if (now - lastWriteAt < 60_000) return
+      lastWriteAt = now
+      touchPharmacyShift(user.id)
+      void apiBridge.recordPharmacyShiftActivity()
+    }
+
+    const checkInactivity = () => {
+      const shift = getCurrentPharmacyShift(user.id)
+      if (!shift || shift.status !== 'active') return
+      if (Date.now() - new Date(shift.lastActiveAt).getTime() >= inactiveLimitMs) {
+        logout('inactivity')
+        navigate('/login', { replace: true })
+        return
+      }
+      void apiBridge.getPharmacyShift().then((remoteShift) => {
+        if (remoteShift?.status === 'closed') {
+          logout(remoteShift.endReason === 'handoff' ? 'handoff' : 'inactivity')
+          navigate('/login', { replace: true })
+        }
+      })
+    }
+
+    const activityEvents: (keyof WindowEventMap)[] = [
+      'pointerdown',
+      'pointermove',
+      'keydown',
+      'touchstart',
+      'scroll',
+    ]
+    activityEvents.forEach((eventName) => window.addEventListener(eventName, recordActivity, { passive: true }))
+    const interval = window.setInterval(checkInactivity, 60_000)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') checkInactivity()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+
+    return () => {
+      activityEvents.forEach((eventName) => window.removeEventListener(eventName, recordActivity))
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [user, logout, navigate])
+
+  useEffect(() => {
+    if (user?.role !== 'admin') return
+    let cancelled = false
+    const seenKey = `f2c_admin_alert_seen_v1:${user.id}`
+    let seenIds = new Set<string>()
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(seenKey) ?? '[]') as string[]
+      if (Array.isArray(saved)) seenIds = new Set(saved)
+    } catch {
+      seenIds = new Set()
+    }
+
+    const pollAlerts = async () => {
+      const alerts = await apiBridge.getAdminNotifications()
+      if (cancelled) return
+      setAdminAlerts(alerts)
+      let seenChanged = false
+      for (const alert of alerts) {
+        if (seenIds.has(alert.id)) continue
+        seenIds.add(alert.id)
+        seenChanged = true
+        void sendAppNotification({
+          title: alert.title,
+          body: alert.body,
+          tag: `admin-${alert.id}`,
+          url: '/portal/dashboard',
+        })
+      }
+      if (seenChanged) {
+        try {
+          window.localStorage.setItem(seenKey, JSON.stringify([...seenIds].slice(-100)))
+        } catch {
+          // The in-app alert list remains available without local storage.
+        }
+      }
+    }
+
+    void pollAlerts()
+    const timer = window.setInterval(() => void pollAlerts(), 15_000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [user?.id, user?.role])
+
   if (!user) return null
 
-  const visibleItems = NAV_ITEMS.filter((item) => hasPermission(item.permission))
+  const visibleItems = NAV_ITEMS.filter(
+    (item) =>
+      hasPermission(item.permission) &&
+      !(user.role === 'pharmacist' && ['/portal/reception', '/portal/laboratory'].includes(item.to)),
+  )
 
-  const handleLogout = () => {
-    logout()
+  const handleLogout = (reason: 'break' | 'end' = 'end') => {
+    logout(reason)
+    setShowSignOutOptions(false)
     navigate('/login', { replace: true })
   }
 
+  const handleReadAdminAlert = async (id: string) => {
+    const marked = await apiBridge.markAdminNotificationRead(id)
+    if (marked) setAdminAlerts((alerts) => alerts.filter((alert) => alert.id !== id))
+  }
+
   return (
-    <div className="portal-shell">
+    <div className={`portal-shell${darkMode ? ' theme-dark' : ''}${themeGlow ? ' theme-glow' : ''}`}>
       {sidebarOpen && (
         <div
           className="portal-backdrop"
@@ -178,6 +330,17 @@ export function PortalLayout({ children }: { children: ReactNode }) {
             <div className="portal-user-meta">
               <strong>{user.fullName}</strong>
               <span>{ROLE_LABELS[user.role]}</span>
+              {user.role === 'pharmacist' && (() => {
+                const shift = getCurrentPharmacyShift(user.id)
+                return shift ? (
+                  <small>
+                    Shift started {new Date(shift.startedAt).toLocaleTimeString('en-NG', {
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })}
+                  </small>
+                ) : null
+              })()}
             </div>
           </div>
 
@@ -185,8 +348,14 @@ export function PortalLayout({ children }: { children: ReactNode }) {
             <Link to="/" className="portal-foot-link">
               Public Site
             </Link>
-            <button type="button" className="portal-signout-btn" onClick={handleLogout}>
-              Sign Out
+            <button
+              type="button"
+              className="portal-signout-btn"
+              onClick={() =>
+                user.role === 'pharmacist' ? setShowSignOutOptions(true) : handleLogout('end')
+              }
+            >
+              {user.role === 'pharmacist' ? 'Shift options' : 'Sign Out'}
             </button>
           </div>
         </div>
@@ -205,19 +374,143 @@ export function PortalLayout({ children }: { children: ReactNode }) {
 
           <div className="portal-topbar-meta">
             <span className={isOnline ? 'portal-mode-pill' : 'portal-mode-pill offline'}>
-              {syncing
-                ? 'Auto-Syncing to MySQL…'
-                : syncBadge ??
-                  (isOnline
-                    ? 'Online · Auto-Sync Active'
-                    : 'Offline Mode · Will Auto-Sync When Online')}
+              {syncing ? (
+                <RefreshCw size={14} className="spin-icon" />
+              ) : isOnline ? (
+                <Wifi size={14} />
+              ) : (
+                <WifiOff size={14} />
+              )}
+              <span>
+                {syncing
+                  ? 'Syncing to Server…'
+                  : syncBadge ??
+                    (isOnline
+                      ? 'Online · Auto-Sync On'
+                      : 'Offline · Saving on Device')}
+              </span>
             </span>
+
+            {notifState !== 'unsupported' && (
+              <button
+                type="button"
+                className={
+                  notifState === 'granted'
+                    ? 'btn-portal-ghost accent topbar-notif-btn'
+                    : 'btn-portal-ghost topbar-notif-btn'
+                }
+                title={
+                  notifState === 'ios-needs-install'
+                    ? 'On iPhone/iPad: tap Share -> Add to Home Screen to enable alerts'
+                    : notifState === 'granted'
+                      ? 'Push alerts are active (click to send test alert)'
+                      : 'Turn on push alerts for Android, Windows, Mac & iOS'
+                }
+                onClick={async () => {
+                  const next = await requestNotificationPermission()
+                  setNotifState(next)
+                }}
+              >
+                {notifState === 'granted' ? <BellRing size={14} /> : <Bell size={14} />}
+                <span>
+                  {notifState === 'granted'
+                    ? 'Alerts On'
+                    : notifState === 'ios-needs-install'
+                      ? 'Add to Home (iOS)'
+                      : 'Enable Alerts'}
+                </span>
+              </button>
+            )}
+
+            {user.role === 'admin' && (
+              <button
+                type="button"
+                className="btn-portal-ghost admin-alert-trigger"
+                aria-label={`Admin alerts${adminAlerts.length ? `, ${adminAlerts.length} unread` : ''}`}
+                aria-expanded={showAdminAlerts}
+                onClick={() => setShowAdminAlerts((open) => !open)}
+              >
+                <Bell size={15} />
+                <span>Alerts</span>
+                {adminAlerts.length > 0 && <em>{adminAlerts.length > 99 ? '99+' : adminAlerts.length}</em>}
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="btn-portal-ghost topbar-notif-btn"
+              aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+              onClick={toggleDarkMode}
+            >
+              {darkMode ? <Sun size={15} /> : <Moon size={15} />}
+              <span>{darkMode ? 'Light' : 'Dark'}</span>
+            </button>
+
             <span className="portal-role-pill">{ROLE_LABELS[user.role]}</span>
           </div>
         </header>
 
         <main className="portal-content">{children}</main>
       </div>
+
+      {showAdminAlerts && user.role === 'admin' && (
+        <section className="admin-alert-popover" aria-label="Unread admin alerts">
+          <div className="admin-alert-popover-head">
+            <div>
+              <strong>Admin alerts</strong>
+              <span>{adminAlerts.length} unread</span>
+            </div>
+            <button type="button" onClick={() => setShowAdminAlerts(false)} aria-label="Close alerts">×</button>
+          </div>
+          {adminAlerts.length === 0 ? (
+            <p className="admin-alert-empty">You’re all caught up.</p>
+          ) : (
+            <div className="admin-alert-list">
+              {adminAlerts.map((alert) => (
+                <button
+                  key={alert.id}
+                  type="button"
+                  className="admin-alert-item"
+                  onClick={() => void handleReadAdminAlert(alert.id)}
+                >
+                  <span className={alert.type === 'high_sale' ? 'admin-alert-type sale' : 'admin-alert-type stock'}>
+                    {alert.type === 'high_sale' ? 'High sale' : 'Stock alert'}
+                  </span>
+                  <strong>{alert.title}</strong>
+                  <span>{alert.body}</span>
+                  <small>{new Date(alert.createdAt).toLocaleString('en-NG')}</small>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {showSignOutOptions && user.role === 'pharmacist' && (
+        <div className="shift-signout-backdrop" role="presentation" onMouseDown={() => setShowSignOutOptions(false)}>
+          <section
+            className="shift-signout-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="shift-signout-title"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <h2 id="shift-signout-title">Leaving the pharmacy?</h2>
+            <p>Choose what should happen to your shift.</p>
+            <button type="button" className="shift-signout-choice" onClick={() => handleLogout('break')}>
+              <strong>Log out for a break</strong>
+              <span>Pause your shift and resume it when you return.</span>
+            </button>
+            <button type="button" className="shift-signout-choice end" onClick={() => handleLogout('end')}>
+              <strong>End my shift</strong>
+              <span>Close today’s shift and sign out.</span>
+            </button>
+            <button type="button" className="shift-signout-cancel" onClick={() => setShowSignOutOptions(false)}>
+              Stay signed in
+            </button>
+          </section>
+        </div>
+      )}
     </div>
   )
 }

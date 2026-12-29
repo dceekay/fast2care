@@ -118,8 +118,8 @@ export function LaboratoryPage() {
     <div className="portal-page">
       <div className="portal-page-header">
         <div>
-          <p className="portal-kicker">MEDICAL LABORATORY BENCH</p>
-          <h1>Sample Queue &amp; Structured Result Entry</h1>
+          <p className="portal-kicker">{canApprove ? 'MEDICAL LABORATORY SCIENTIST' : 'MEDICAL LABORATORY TECHNICIAN'}</p>
+          <h1>Lab Queue &amp; Result Entry</h1>
           <p className="portal-sub">
             Automatic reference-range flagging under the hood, simple structured entry on top.{' '}
             {canApprove
@@ -137,7 +137,7 @@ export function LaboratoryPage() {
       )}
 
       {/* Status Filter Tabs */}
-      <div className="studio-cat-pills" style={{ marginBottom: 18 }}>
+      <div className="studio-cat-pills bench-status-filters" style={{ marginBottom: 18 }}>
         {(
           [
             ['all', `All (${counts.all})`],
@@ -150,7 +150,7 @@ export function LaboratoryPage() {
           <button
             key={key}
             type="button"
-            className={filter === key ? 'studio-cat-pill active' : 'studio-cat-pill'}
+            className={`studio-cat-pill${filter === key ? ' active' : ''}${(key === 'pending' && counts.pending > 0) || (key === 'pending_approval' && counts.pending_approval > 0) ? ' has-pending' : ''}`}
             onClick={() => setFilter(key)}
           >
             {label}
@@ -238,7 +238,10 @@ export function LaboratoryPage() {
               <div className="bench-fields-list">
                 {activeOrder.template.fields.map((field) => {
                   const val = draftValues[field.key] ?? ''
-                  const evalFlag = evaluateFieldValue(val, field.referenceRange)
+                  const evalFlag = evaluateFieldValue(val, field.referenceRange, {
+                    low: field.criticalLow,
+                    high: field.criticalHigh,
+                  })
                   return (
                     <div key={field.key} className="bench-field-row">
                       <div className="bench-field-meta">
@@ -301,6 +304,7 @@ export function LaboratoryPage() {
                   )
                 })}
               </div>
+
 
               <div className="reception-fields-grid" style={{ marginTop: 16 }}>
                 <div className="form-field">

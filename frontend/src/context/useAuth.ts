@@ -1,10 +1,11 @@
 import { createContext, useContext } from 'react'
+import type { ShiftEndReason } from '../services/pharmacyShift'
 import type { PermissionKey, StaffUser } from '../types/lims'
 
 export type AuthContextValue = {
   user: StaffUser | null
   login: (username: string, password: string, rememberMe: boolean) => StaffUser
-  logout: () => void
+  logout: (reason?: ShiftEndReason) => void
   refreshUser: () => void
   hasPermission: (perm: PermissionKey | readonly PermissionKey[]) => boolean
 }

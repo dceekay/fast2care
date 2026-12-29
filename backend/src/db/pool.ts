@@ -53,7 +53,7 @@ export async function initDatabase(pool: Pool): Promise<void> {
 
   // Non-destructive column upgrades for existing local MySQL installations
   const [cols] = await pool.query<mysql.RowDataPacket[]>(
-    "SHOW COLUMNS FROM pharmacy_medicines WHERE Field IN ('barcode', 'photo_data_url')",
+    "SHOW COLUMNS FROM pharmacy_medicines WHERE Field IN ('barcode', 'photo_data_url', 'low_stock_alerted')",
   );
   const existingCols = new Set(cols.map((c) => String(c.Field)));
   if (!existingCols.has("barcode")) {
@@ -61,6 +61,9 @@ export async function initDatabase(pool: Pool): Promise<void> {
   }
   if (!existingCols.has("photo_data_url")) {
     await pool.query("ALTER TABLE pharmacy_medicines ADD COLUMN photo_data_url MEDIUMTEXT NULL AFTER barcode");
+  }
+  if (!existingCols.has("low_stock_alerted")) {
+    await pool.query("ALTER TABLE pharmacy_medicines ADD COLUMN low_stock_alerted TINYINT(1) NOT NULL DEFAULT 0 AFTER reorder_level");
   }
 
   // Ensure default 6 staff accounts exist (non-destructive INSERT IGNORE)

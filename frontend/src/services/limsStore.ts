@@ -24,6 +24,7 @@ const STORAGE_KEYS = {
   requests: 'f2c_lims_requests_v1',
   syncQueue: 'f2c_offline_sync_queue_v1',
   activityLogs: 'f2c_activity_logs_v1',
+  activityOutbox: 'f2c_activity_outbox_v1',
   auditRecords: 'f2c_audit_records_v1',
 } as const
 
@@ -186,7 +187,14 @@ function readStoredTemplates(): LabTemplate[] {
     const raw = window.localStorage.getItem(STORAGE_KEYS.templates)
     if (raw) {
       const parsed = JSON.parse(raw) as LabTemplate[]
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const known = new Set(parsed.map((template) => template.id))
+        const additions = SEED_FAST2CARE_TEMPLATES.filter((template) => !known.has(template.id))
+        if (!additions.length) return parsed
+        const migrated = [...parsed, ...cloneTemplates(additions)]
+        window.localStorage.setItem(STORAGE_KEYS.templates, JSON.stringify(migrated))
+        return migrated
+      }
     }
   } catch {
     // Fall back to official Fast2Care seed templates
@@ -753,8 +761,16 @@ export const limsStore = {
 
     const alerts: string[] = []
     for (const field of existing.template.fields) {
-      const evalRes = evaluateFieldValue(input.resultValues[field.key], field.referenceRange)
-      if (evalRes.level === 'low' || evalRes.level === 'high' || evalRes.level === 'abnormal') {
+      const evalRes = evaluateFieldValue(input.resultValues[field.key], field.referenceRange, {
+        low: field.criticalLow,
+        high: field.criticalHigh,
+      })
+      if (
+        evalRes.level === 'low' ||
+        evalRes.level === 'high' ||
+        evalRes.level === 'critical' ||
+        evalRes.level === 'abnormal'
+      ) {
         alerts.push(`${field.label}: ${String(input.resultValues[field.key])} (${evalRes.label})`)
       }
     }
@@ -787,13 +803,17 @@ export const limsStore = {
     requests[idx] = updated
     writeStoredRequests(requests)
     enqueueOfflineSync('lab_request', 'update', updated.id)
-    if (input.mode === 'approve_and_sign' || input.mode === 'submit_for_approval') {
+    if (input.mode === 'draft' || input.mode === 'approve_and_sign' || input.mode === 'submit_for_approval') {
       this.logActivity({
         category: 'lab',
-        severity: alerts.length > 0 ? 'warning' : 'info',
+        severity: alerts.some((alert) => alert.includes('CRITICAL')) ? 'flag' : alerts.length > 0 ? 'warning' : 'info',
         actorName: input.actor.fullName,
         actorRole: input.actor.role,
-        action: input.mode === 'approve_and_sign' ? 'Report Signed' : 'Submitted for MLS Approval',
+        action: input.mode === 'approve_and_sign'
+          ? 'Report Signed'
+          : input.mode === 'submit_for_approval'
+            ? 'Submitted for MLS Approval'
+            : 'Results Draft Saved',
         summary: `${updated.requestNumber} · ${updated.template.name} for ${updated.patient.fullName}${alerts.length > 0 ? ` (${alerts.length} flagged value(s))` : ''}.`,
       })
     }
@@ -834,6 +854,10 @@ export const limsStore = {
       const existing = this.listActivityLogs()
       const next = [entry, ...existing].slice(0, 500)
       window.localStorage.setItem(STORAGE_KEYS.activityLogs, JSON.stringify(next))
+      const pending = this.getPendingActivityLogIds()
+      if (!pending.includes(entry.id)) {
+        window.localStorage.setItem(STORAGE_KEYS.activityOutbox, JSON.stringify([...pending, entry.id].slice(-500)))
+      }
       window.dispatchEvent(new Event(LIMS_DATA_UPDATED_EVENT))
     } catch {
       // Ignore
@@ -875,6 +899,57 @@ export const limsStore = {
         createdAt: '2026-12-28T08:08:00.000Z',
       },
     ]
+  },
+
+  getPendingActivityLogIds(): string[] {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEYS.activityOutbox)
+      if (raw !== null) {
+        const parsed = JSON.parse(raw) as string[]
+        return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : []
+      }
+      const existingIds = this.listActivityLogs().map((log) => log.id)
+      window.localStorage.setItem(STORAGE_KEYS.activityOutbox, JSON.stringify(existingIds))
+      return existingIds
+    } catch {
+      return []
+    }
+  },
+
+  getPendingActivityLogCount(): number {
+    return this.getPendingActivityLogIds().length
+  },
+
+  listPendingActivityLogs(): ActivityLogItem[] {
+    const pendingIds = new Set(this.getPendingActivityLogIds())
+    return this.listActivityLogs().filter((log) => pendingIds.has(log.id))
+  },
+
+  markActivityLogsSynced(ids: readonly string[]) {
+    if (ids.length === 0) return
+    const synced = new Set(ids)
+    const remaining = this.getPendingActivityLogIds().filter((id) => !synced.has(id))
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.activityOutbox, JSON.stringify(remaining))
+    } catch {
+      // Keep queued logs available for another sync attempt.
+    }
+  },
+
+  markRecentShiftActivitySynced(sinceMs: number) {
+    const serverManagedActions = new Set([
+      'Staff Sign In',
+      'Pharmacy Shift Started',
+      'Pharmacy Shift Resumed',
+      'Pharmacy Break Started',
+      'Pharmacy Shift Ended',
+      'Pharmacy Shift Handed Over',
+      'Pharmacy Shift Auto-Closed',
+    ])
+    const ids = this.listPendingActivityLogs()
+      .filter((log) => Date.parse(log.createdAt) >= sinceMs && serverManagedActions.has(log.action))
+      .map((log) => log.id)
+    this.markActivityLogsSynced(ids)
   },
 
   listAuditRecords(): AuditRecord[] {

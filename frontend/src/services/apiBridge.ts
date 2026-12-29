@@ -1,11 +1,24 @@
 import { limsStore } from './limsStore'
 import { pharmacyDb } from './pharmacyDb'
+import {
+  applyServerPharmacyShift,
+  type PharmacyShift,
+  type ShiftEndReason,
+} from './pharmacyShift'
 
 const API_BASE =
   (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') ??
   'http://localhost:3001'
 
 const TOKEN_KEY = 'f2c_api_bearer_token_v1'
+
+export type AdminNotification = {
+  id: string
+  type: 'low_stock' | 'high_sale' | string
+  title: string
+  body: string
+  createdAt: string
+}
 
 export const apiBridge = {
   baseUrl: API_BASE,
@@ -41,7 +54,7 @@ export const apiBridge = {
     }
   },
 
-  async loginBackend(username: string, password: string): Promise<string | null> {
+  async loginBackend(username: string, password: string, activitySince = Date.now() - 30_000): Promise<string | null> {
     try {
       const res = await fetch(`${API_BASE}/api/auth/login`, {
         method: 'POST',
@@ -49,14 +62,107 @@ export const apiBridge = {
         body: JSON.stringify({ username, password, rememberMe: true }),
       })
       if (!res.ok) return null
-      const data = (await res.json()) as { token?: string }
+      const data = (await res.json()) as { token?: string; pharmacyShift?: PharmacyShift | null }
       if (data.token) {
         this.setToken(data.token)
+        if (data.pharmacyShift) applyServerPharmacyShift(data.pharmacyShift)
+        limsStore.markRecentShiftActivitySynced(activitySince)
         return data.token
       }
       return null
     } catch {
       return null
+    }
+  },
+
+  async startPharmacyShift(activitySince = Date.now() - 10_000): Promise<PharmacyShift | null> {
+    const token = this.getToken()
+    if (!token) return null
+    try {
+      const res = await fetch(`${API_BASE}/api/pharmacy/shift/start`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      if (!res.ok) return null
+      const data = (await res.json()) as { shift?: PharmacyShift | null }
+      if (data.shift) applyServerPharmacyShift(data.shift)
+      limsStore.markRecentShiftActivitySynced(activitySince)
+      return data.shift ?? null
+    } catch {
+      return null
+    }
+  },
+
+  async getPharmacyShift(): Promise<PharmacyShift | null> {
+    const token = this.getToken()
+    if (!token) return null
+    try {
+      const res = await fetch(`${API_BASE}/api/pharmacy/shift`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      if (!res.ok) return null
+      const data = (await res.json()) as { shift?: PharmacyShift | null }
+      if (data.shift) applyServerPharmacyShift(data.shift)
+      return data.shift ?? null
+    } catch {
+      return null
+    }
+  },
+
+  async recordPharmacyShiftActivity(): Promise<void> {
+    const token = this.getToken()
+    if (!token) return
+    try {
+      await fetch(`${API_BASE}/api/pharmacy/shift/activity`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      })
+    } catch {
+      // The local shift timestamp remains available offline.
+    }
+  },
+
+  async endPharmacyShift(reason: ShiftEndReason, activitySince = Date.now() - 10_000): Promise<void> {
+    const token = this.getToken()
+    if (!token) return
+    try {
+      const res = await fetch(`${API_BASE}/api/pharmacy/shift/end`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ reason }),
+      })
+      if (res.ok) limsStore.markRecentShiftActivitySynced(activitySince)
+    } catch {
+      // The local shift and audit log remain available to sync after reconnecting.
+    }
+  },
+
+  async getAdminNotifications(): Promise<AdminNotification[]> {
+    const token = this.getToken()
+    if (!token) return []
+    try {
+      const res = await fetch(`${API_BASE}/api/notifications`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      if (!res.ok) return []
+      const data = (await res.json()) as { notifications?: AdminNotification[] }
+      return Array.isArray(data.notifications) ? data.notifications : []
+    } catch {
+      return []
+    }
+  },
+
+  async markAdminNotificationRead(id: string): Promise<boolean> {
+    const token = this.getToken()
+    if (!token) return false
+    try {
+      const res = await fetch(`${API_BASE}/api/notifications/${encodeURIComponent(id)}/read`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      return res.ok
+    } catch {
+      return false
     }
   },
 
@@ -90,7 +196,7 @@ export const apiBridge = {
     if (!token) {
       throw new Error('Sign in while online first so your MySQL API token is active.')
     }
-    const logs = limsStore.listActivityLogs()
+    const logs = limsStore.listPendingActivityLogs()
     const verdicts = limsStore.listAuditRecords()
     const res = await fetch(`${API_BASE}/api/audit/sync`, {
       method: 'POST',
@@ -104,6 +210,7 @@ export const apiBridge = {
       const errBody = (await res.json().catch(() => ({}))) as { error?: string }
       throw new Error(errBody.error || `Audit sync failed (HTTP ${res.status})`)
     }
+    limsStore.markActivityLogsSynced(logs.map((log) => log.id))
     return (await res.json()) as { syncedLogs: number; syncedVerdicts: number }
   },
 
@@ -115,7 +222,7 @@ export const apiBridge = {
   }> {
     let syncedMedicines = 0
     let syncedSales = 0
-    if (canSyncPharmacy) {
+    if (canSyncPharmacy && (await pharmacyDb.getPendingOutboxCount()) > 0) {
       const rx = await this.syncPharmacyToMySql()
       syncedMedicines = rx.syncedMedicines
       syncedSales = rx.syncedSales

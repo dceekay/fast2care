@@ -219,6 +219,7 @@ export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentMod
             <div className="print-report-body">
               <h2 className="print-doc-title">{primary.template.reportTitle}</h2>
               <p className="print-specimen-line">
+                Report date: <strong>{new Date(primary.completedAt || primary.createdAt).toLocaleDateString('en-NG', { dateStyle: 'long' })}</strong> ·{' '}
                 Specimen: <strong>{primary.template.specimen}</strong> · Referred by:{' '}
                 <strong>{primary.referringHospital || 'Walk-In'}</strong>
               </p>
@@ -236,7 +237,10 @@ export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentMod
                 <tbody>
                   {primary.template.fields.map((field) => {
                     const val = primary.resultValues[field.key]
-                    const evalFlag = evaluateFieldValue(val, field.referenceRange)
+                    const evalFlag = evaluateFieldValue(val, field.referenceRange, {
+                      low: field.criticalLow,
+                      high: field.criticalHigh,
+                    })
                     return (
                       <tr key={field.key}>
                         <td><strong>{field.label}</strong></td>
@@ -269,15 +273,18 @@ export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentMod
 
               <div className="print-signoff-row">
                 <div>
-                  <span>Prepared By</span>
+                  <span>Scientist / Technician</span>
+                  <i className="print-signature-line" />
                   <strong>{primary.preparedBy || 'Fast2Care Bench Team'}</strong>
                 </div>
                 <div>
                   <span>Verified &amp; Authorized By (MLS)</span>
+                  <i className="print-signature-line" />
                   <strong>{primary.completedBy || 'Pending MLS Sign-Off'}</strong>
                 </div>
                 <div>
-                  <span>Scan QR to Confirm Authenticity</span>
+                  <span>Report Date · Scan QR to Verify</span>
+                  <strong>{new Date(primary.completedAt || primary.createdAt).toLocaleDateString('en-NG')}</strong>
                   <strong className="mono-num">{primary.requestNumber}</strong>
                 </div>
               </div>

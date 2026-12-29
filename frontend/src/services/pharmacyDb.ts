@@ -6,8 +6,9 @@ export type PharmacyMedicineCategory =
   | 'Antibiotic'
   | 'Chronic Care'
   | 'Analgesic & GI'
-  | 'Vitamins & Wellness'
+  | 'Supplements & Vitamins'
   | 'Respiratory & Allergy'
+  | 'Topical & Eye/Ear'
 
 export type PharmacyMedicine = {
   id: string
@@ -582,18 +583,18 @@ const SEED_MEDICINES: readonly PharmacyMedicine[] = [
     discountEligible: true,
     updatedAt: '2026-12-28T08:00:00.000Z',
   },
-  // --- VITAMINS, MATERNAL & WELLNESS (3) ---
+  // --- SUPPLEMENTS & VITAMINS (14) ---
   {
     id: 'med-vitc-zinc',
     sku: 'RX-009',
     barcode: '6154000010094',
     name: 'Vitamin C 1000mg + Zinc Effervescent',
-    category: 'Vitamins & Wellness',
+    category: 'Supplements & Vitamins',
     unit: 'Tube (20s)',
     batchNumber: 'BT-2610V',
     expiryDate: '2027-12-31',
     nafdacNo: 'A7-4410',
-    stockQty: 6,
+    stockQty: 18,
     reorderLevel: 10,
     costPriceNgn: 2600,
     sellingPriceNgn: 3500,
@@ -605,7 +606,7 @@ const SEED_MEDICINES: readonly PharmacyMedicine[] = [
     sku: 'RX-032',
     barcode: '6154000010322',
     name: 'Folic Acid 5mg Tablets (Antenatal / Blood Builder)',
-    category: 'Vitamins & Wellness',
+    category: 'Supplements & Vitamins',
     unit: 'Pack (30s)',
     batchNumber: 'BT-2611FA',
     expiryDate: '2028-05-31',
@@ -622,7 +623,7 @@ const SEED_MEDICINES: readonly PharmacyMedicine[] = [
     sku: 'RX-033',
     barcode: '6154000010339',
     name: 'Astyfer / Ferrous Blood Tonic (200ml)',
-    category: 'Vitamins & Wellness',
+    category: 'Supplements & Vitamins',
     unit: 'Bottle (200ml)',
     batchNumber: 'BT-2609AS',
     expiryDate: '2027-10-31',
@@ -631,6 +632,365 @@ const SEED_MEDICINES: readonly PharmacyMedicine[] = [
     reorderLevel: 10,
     costPriceNgn: 2400,
     sellingPriceNgn: 3200,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-wellwoman',
+    sku: 'RX-037',
+    barcode: '6154000010377',
+    name: 'Vitabiotics Wellwoman Original Capsules',
+    category: 'Supplements & Vitamins',
+    unit: 'Pack (30s)',
+    batchNumber: 'BT-2610WW',
+    expiryDate: '2028-01-31',
+    nafdacNo: 'A7-6120',
+    stockQty: 24,
+    reorderLevel: 8,
+    costPriceNgn: 9200,
+    sellingPriceNgn: 12000,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-wellman',
+    sku: 'RX-038',
+    barcode: '6154000010384',
+    name: 'Vitabiotics Wellman Original Tablets',
+    category: 'Supplements & Vitamins',
+    unit: 'Pack (30s)',
+    batchNumber: 'BT-2610WM',
+    expiryDate: '2028-01-31',
+    nafdacNo: 'A7-6121',
+    stockQty: 20,
+    reorderLevel: 8,
+    costPriceNgn: 9500,
+    sellingPriceNgn: 12500,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-pregnacare',
+    sku: 'RX-039',
+    barcode: '6154000010391',
+    name: 'Vitabiotics Pregnacare Original (Antenatal)',
+    category: 'Supplements & Vitamins',
+    unit: 'Pack (30s)',
+    batchNumber: 'BT-2611PC',
+    expiryDate: '2028-03-31',
+    nafdacNo: 'A7-5504',
+    stockQty: 26,
+    reorderLevel: 8,
+    costPriceNgn: 8800,
+    sellingPriceNgn: 11500,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-omega3',
+    sku: 'RX-040',
+    barcode: '6154000010407',
+    name: 'Omega-3 Fish Oil 1000mg Softgels (Heart & Brain)',
+    category: 'Supplements & Vitamins',
+    unit: 'Bottle (60s)',
+    batchNumber: 'BT-2609OM',
+    expiryDate: '2027-12-31',
+    nafdacNo: 'A7-7082',
+    stockQty: 22,
+    reorderLevel: 8,
+    costPriceNgn: 6200,
+    sellingPriceNgn: 8500,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-neurobion',
+    sku: 'RX-041',
+    barcode: '6154000010414',
+    name: 'Neurobion Vitamin B1+B6+B12 Tablets (Nerve Care)',
+    category: 'Supplements & Vitamins',
+    unit: 'Pack (30s)',
+    batchNumber: 'BT-2608NB',
+    expiryDate: '2027-11-30',
+    nafdacNo: '04-8311',
+    stockQty: 30,
+    reorderLevel: 10,
+    costPriceNgn: 4100,
+    sellingPriceNgn: 5500,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-calcium-d3',
+    sku: 'RX-042',
+    barcode: '6154000010421',
+    name: 'Calcium + Vitamin D3 500mg Tablets (Osteocare)',
+    category: 'Supplements & Vitamins',
+    unit: 'Pack (30s)',
+    batchNumber: 'BT-2610CD',
+    expiryDate: '2028-02-28',
+    nafdacNo: 'A7-3920',
+    stockQty: 27,
+    reorderLevel: 8,
+    costPriceNgn: 5400,
+    sellingPriceNgn: 7200,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-feroglobin',
+    sku: 'RX-043',
+    barcode: '6154000010438',
+    name: 'Feroglobin B12 Liquid Iron Tonic (200ml)',
+    category: 'Supplements & Vitamins',
+    unit: 'Bottle (200ml)',
+    batchNumber: 'BT-2609FG',
+    expiryDate: '2027-10-31',
+    nafdacNo: 'A7-4102',
+    stockQty: 19,
+    reorderLevel: 8,
+    costPriceNgn: 7000,
+    sellingPriceNgn: 9200,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-cod-liver',
+    sku: 'RX-044',
+    barcode: '6154000010445',
+    name: 'Seven Seas Cod Liver Oil Capsules',
+    category: 'Supplements & Vitamins',
+    unit: 'Bottle (60s)',
+    batchNumber: 'BT-2611CL',
+    expiryDate: '2028-04-30',
+    nafdacNo: 'A7-2189',
+    stockQty: 32,
+    reorderLevel: 10,
+    costPriceNgn: 4800,
+    sellingPriceNgn: 6500,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-immunace',
+    sku: 'RX-045',
+    barcode: '6154000010452',
+    name: 'Immunace Extra Protection Tablets (Immunity)',
+    category: 'Supplements & Vitamins',
+    unit: 'Pack (30s)',
+    batchNumber: 'BT-2610IM',
+    expiryDate: '2028-01-31',
+    nafdacNo: 'A7-8840',
+    stockQty: 16,
+    reorderLevel: 6,
+    costPriceNgn: 9800,
+    sellingPriceNgn: 13000,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-bcomplex',
+    sku: 'RX-046',
+    barcode: '6154000010469',
+    name: 'Vitamin B-Complex Tablets (Emzor)',
+    category: 'Supplements & Vitamins',
+    unit: 'Pack (30s)',
+    batchNumber: 'BT-2612BC',
+    expiryDate: '2028-06-30',
+    nafdacNo: '04-0918',
+    stockQty: 90,
+    reorderLevel: 20,
+    costPriceNgn: 300,
+    sellingPriceNgn: 550,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-vit-e',
+    sku: 'RX-047',
+    barcode: '6154000010476',
+    name: 'Vitamin E 400 IU Softgels (Skin & Fertility)',
+    category: 'Supplements & Vitamins',
+    unit: 'Bottle (30s)',
+    batchNumber: 'BT-2611VE',
+    expiryDate: '2028-02-28',
+    nafdacNo: 'A7-5219',
+    stockQty: 25,
+    reorderLevel: 8,
+    costPriceNgn: 3200,
+    sellingPriceNgn: 4500,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  // --- EXTRA COMMON NIGERIAN MEDS (ANTIMALARIAL, ANTIBIOTIC, GI, RESPIRATORY, TOPICAL) ---
+  {
+    id: 'med-palaxin',
+    sku: 'RX-048',
+    barcode: '6154000010483',
+    name: 'P-Alaxin (Dihydroartemisinin / Piperaquine)',
+    category: 'Antimalarial',
+    unit: 'Pack (9s)',
+    batchNumber: 'BT-2610PX',
+    expiryDate: '2027-11-30',
+    nafdacNo: 'A4-4419',
+    stockQty: 34,
+    reorderLevel: 10,
+    costPriceNgn: 2300,
+    sellingPriceNgn: 3100,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-doxy',
+    sku: 'RX-049',
+    barcode: '6154000010490',
+    name: 'Doxycycline 100mg Capsules',
+    category: 'Antibiotic',
+    unit: 'Card (10s)',
+    batchNumber: 'BT-2609DX',
+    expiryDate: '2027-12-31',
+    nafdacNo: '04-3902',
+    stockQty: 42,
+    reorderLevel: 12,
+    costPriceNgn: 700,
+    sellingPriceNgn: 1150,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-nifedipine',
+    sku: 'RX-050',
+    barcode: '6154000010506',
+    name: 'Nifedipine 20mg Retard Tablets (Blood Pressure)',
+    category: 'Chronic Care',
+    unit: 'Pack (30s)',
+    batchNumber: 'BT-2608NF',
+    expiryDate: '2027-10-31',
+    nafdacNo: '04-6109',
+    stockQty: 36,
+    reorderLevel: 10,
+    costPriceNgn: 1500,
+    sellingPriceNgn: 2200,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-buscopan',
+    sku: 'RX-051',
+    barcode: '6154000010513',
+    name: 'Hyoscine Butylbromide 10mg (Buscopan / Stomach Cramp)',
+    category: 'Analgesic & GI',
+    unit: 'Card (10s)',
+    batchNumber: 'BT-2609BS',
+    expiryDate: '2027-12-31',
+    nafdacNo: '04-2817',
+    stockQty: 40,
+    reorderLevel: 10,
+    costPriceNgn: 1300,
+    sellingPriceNgn: 1900,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-emzolyn',
+    sku: 'RX-052',
+    barcode: '6154000010520',
+    name: 'Emzolyn Adult Cough Expectorant (100ml)',
+    category: 'Respiratory & Allergy',
+    unit: 'Bottle (100ml)',
+    batchNumber: 'BT-2610EM',
+    expiryDate: '2027-11-30',
+    nafdacNo: '04-1129',
+    stockQty: 38,
+    reorderLevel: 10,
+    costPriceNgn: 1300,
+    sellingPriceNgn: 1900,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-cetirizine',
+    sku: 'RX-053',
+    barcode: '6154000010537',
+    name: 'Cetirizine 10mg Tablets (Allergy & Catarrh)',
+    category: 'Respiratory & Allergy',
+    unit: 'Card (10s)',
+    batchNumber: 'BT-2611CT',
+    expiryDate: '2028-02-28',
+    nafdacNo: 'A4-1904',
+    stockQty: 55,
+    reorderLevel: 15,
+    costPriceNgn: 400,
+    sellingPriceNgn: 700,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  // --- TOPICAL & EYE/EAR (4) ---
+  {
+    id: 'med-funbact',
+    sku: 'RX-054',
+    barcode: '6154000010544',
+    name: 'Funbact-A Triple Action Cream (30g)',
+    category: 'Topical & Eye/Ear',
+    unit: 'Tube (30g)',
+    batchNumber: 'BT-2610FB',
+    expiryDate: '2027-12-31',
+    nafdacNo: '04-5910',
+    stockQty: 45,
+    reorderLevel: 12,
+    costPriceNgn: 1400,
+    sellingPriceNgn: 2000,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-gentamicin-drops',
+    sku: 'RX-055',
+    barcode: '6154000010551',
+    name: 'Gentamicin 0.3% Eye & Ear Drops (10ml)',
+    category: 'Topical & Eye/Ear',
+    unit: 'Dropper (10ml)',
+    batchNumber: 'BT-2609GN',
+    expiryDate: '2027-09-30',
+    nafdacNo: '04-3192',
+    stockQty: 30,
+    reorderLevel: 10,
+    costPriceNgn: 600,
+    sellingPriceNgn: 1000,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-hydrocortisone',
+    sku: 'RX-056',
+    barcode: '6154000010568',
+    name: 'Hydrocortisone 1% Skin Cream (15g)',
+    category: 'Topical & Eye/Ear',
+    unit: 'Tube (15g)',
+    batchNumber: 'BT-2610HC',
+    expiryDate: '2028-01-31',
+    nafdacNo: '04-2214',
+    stockQty: 26,
+    reorderLevel: 8,
+    costPriceNgn: 750,
+    sellingPriceNgn: 1200,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-mentholatum',
+    sku: 'RX-057',
+    barcode: '6154000010575',
+    name: 'Robb / Mentholatum Deep Heat Balm (25g)',
+    category: 'Topical & Eye/Ear',
+    unit: 'Jar (25g)',
+    batchNumber: 'BT-2611RB',
+    expiryDate: '2028-06-30',
+    nafdacNo: '04-0082',
+    stockQty: 50,
+    reorderLevel: 12,
+    costPriceNgn: 650,
+    sellingPriceNgn: 1050,
     discountEligible: true,
     updatedAt: '2026-12-28T08:00:00.000Z',
   },
@@ -727,19 +1087,153 @@ function waitTx(tx: IDBTransaction): Promise<void> {
   })
 }
 
+function buildSeedSalesOctToDec(): PharmacySale[] {
+  // Deterministic PRNG so seeded history is rich, randomized in time/method, and never duplicates
+  let seed = 20261001
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296
+    return seed / 4294967296
+  }
+
+  const customers = [
+    'Walk-In Customer',
+    'Alhaji Musa Ibrahim',
+    'Hajiya Aisha Bello',
+    'Sani Abdullahi',
+    'Zainab Usman',
+    'Kabiru Garba',
+    'Maryam Lawan',
+    'Dr. Yusuf Danjuma',
+    'Halima Sulaiman',
+    'Abubakar Sadiq',
+    'Fatima Shehu',
+    'Ibrahim Khalil',
+    'Rukayya Adamu',
+    'Balarabe Tanko',
+  ] as const
+  const methods: readonly PaymentMethod[] = ['cash', 'transfer', 'card', 'cash', 'transfer']
+  const cashiers = ['Pharm. Fatima Bello', 'Pharm. Fatima Bello', 'General Manager (Admin)'] as const
+
+  const startMs = Date.parse('2026-10-01T08:30:00.000Z')
+  const endMs = Date.parse('2026-12-28T13:30:00.000Z')
+  const spanMs = endMs - startMs
+
+  const sales: PharmacySale[] = []
+  let runningTotal = 0
+  let index = 1
+
+  // Generate ~128 realistic sales across Oct 1 -> Dec 28 until total comfortably exceeds ₦1,150,000
+  while (index <= 135 || runningTotal < 1150000) {
+    // Ensure the last 8 sales land within today (Dec 28) & the last 7 days so Daily/Weekly charts pop!
+    let tsMs: number
+    if (index <= 6) {
+      // Today (Dec 28, 2026 between 08:15 and 14:45 WAT)
+      const hour = 8 + Math.floor(rand() * 7)
+      const minute = Math.floor(rand() * 60)
+      tsMs = Date.parse(
+        `2026-12-28T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00.000Z`,
+      )
+    } else if (index <= 22) {
+      // Last 7 days (Dec 21 - Dec 27)
+      const daysAgo = 1 + Math.floor(rand() * 6)
+      const d = new Date(Date.parse('2026-12-28T09:00:00.000Z') - daysAgo * 86400000)
+      d.setUTCHours(8 + Math.floor(rand() * 12), Math.floor(rand() * 60), 0, 0)
+      tsMs = d.getTime()
+    } else {
+      // Spread across Oct 1 -> Dec 20 (randomized day & opening hour 08:00 - 20:59)
+      const base = new Date(startMs + rand() * (spanMs - 8 * 86400000))
+      base.setUTCHours(8 + Math.floor(rand() * 13), Math.floor(rand() * 60), 0, 0)
+      tsMs = base.getTime()
+    }
+
+    const itemCount = 1 + Math.floor(rand() * 3) // 1 to 3 items per basket
+    const pickedIds = new Set<string>()
+    const items: PharmacySaleItem[] = []
+    let subtotalNgn = 0
+
+    for (let k = 0; k < itemCount; k += 1) {
+      const med = SEED_MEDICINES[Math.floor(rand() * SEED_MEDICINES.length)]
+      if (!med || pickedIds.has(med.id)) continue
+      pickedIds.add(med.id)
+      const qty = med.sellingPriceNgn >= 6000 ? 1 : 1 + Math.floor(rand() * 2)
+      const lineTotal = med.sellingPriceNgn * qty
+      subtotalNgn += lineTotal
+      items.push({
+        medicineId: med.id,
+        sku: med.sku,
+        name: med.name,
+        unit: med.unit,
+        qty,
+        unitPriceNgn: med.sellingPriceNgn,
+        lineTotalNgn: lineTotal,
+      })
+    }
+
+    if (items.length === 0) continue
+
+    const discountNgn =
+      subtotalNgn >= 8000 && rand() > 0.65 ? 500 : subtotalNgn >= 4000 && rand() > 0.8 ? 200 : 0
+    const netTotalNgn = Math.max(0, subtotalNgn - discountNgn)
+    runningTotal += netTotalNgn
+
+    const paymentMethod = methods[Math.floor(rand() * methods.length)]
+    const customerName = customers[Math.floor(rand() * customers.length)]
+    const dispensedBy = cashiers[Math.floor(rand() * cashiers.length)]
+
+    sales.push({
+      id: `sale-seed-${String(index).padStart(3, '0')}`,
+      receiptNo: `F2C-RX-${2000 + index}`,
+      items,
+      subtotalNgn,
+      discountNgn,
+      netTotalNgn,
+      paymentMethod,
+      customerName,
+      customerPhone: '',
+      dispensedBy,
+      syncStatus: 'pending',
+      createdAt: new Date(tsMs).toISOString(),
+    })
+
+    index += 1
+    if (index > 220) break
+  }
+
+  return sales
+}
+
 export const pharmacyDb = {
   async ensureSeeded(): Promise<void> {
     const db = await openDb()
-    const writeTx = db.transaction('medicines', 'readwrite')
-    const store = writeTx.objectStore('medicines')
+    const writeTx = db.transaction(['medicines', 'sales'], 'readwrite')
+    const medStore = writeTx.objectStore('medicines')
     for (const item of SEED_MEDICINES) {
-      const existing = (await txPromise(store.get(item.id))) as PharmacyMedicine | undefined
+      const existing = (await txPromise(medStore.get(item.id))) as PharmacyMedicine | undefined
       if (!existing) {
-        store.put({ ...item })
-      } else if (!existing.barcode && item.barcode) {
-        store.put({ ...existing, barcode: item.barcode })
+        medStore.put({ ...item })
+      } else {
+        const needsCategoryUpgrade =
+          (existing.category as string) === 'Vitamins & Wellness'
+        if (!existing.barcode || needsCategoryUpgrade) {
+          medStore.put({
+            ...existing,
+            barcode: existing.barcode ?? item.barcode,
+            category: needsCategoryUpgrade ? 'Supplements & Vitamins' : existing.category,
+          })
+        }
       }
     }
+
+    // Seed Oct -> Dec realistic sales (₦1.15M+) once without duplicating user sales
+    const saleStore = writeTx.objectStore('sales')
+    const hasSeedSale = await txPromise(saleStore.get('sale-seed-001'))
+    if (!hasSeedSale) {
+      const seededSales = buildSeedSalesOctToDec()
+      for (const s of seededSales) {
+        saleStore.put(s)
+      }
+    }
+
     await waitTx(writeTx)
     db.close()
   },
@@ -773,7 +1267,9 @@ export const pharmacyDb = {
     input: Omit<PharmacyMedicine, 'updatedAt'>,
     actor: StaffUser | null,
   ): Promise<PharmacyMedicine> {
-    const canEditPrice = Boolean(actor?.permissions.includes('users.manage'))
+    if (!actor || !actor.permissions.includes('users.manage')) {
+      throw new Error('Only Admin accounts can add or edit pharmacy stock.')
+    }
     const db = await openDb()
     const tx = db.transaction(['medicines', 'syncOutbox'], 'readwrite')
     const medStore = tx.objectStore('medicines')
@@ -781,10 +1277,7 @@ export const pharmacyDb = {
 
     const record: PharmacyMedicine = {
       ...input,
-      sellingPriceNgn:
-        existing && !canEditPrice
-          ? existing.sellingPriceNgn
-          : Math.max(0, Math.round(input.sellingPriceNgn)),
+      sellingPriceNgn: Math.max(0, Math.round(input.sellingPriceNgn)),
       stockQty: Math.max(0, Math.round(input.stockQty)),
       reorderLevel: Math.max(0, Math.round(input.reorderLevel)),
       updatedAt: new Date().toISOString(),
@@ -814,6 +1307,9 @@ export const pharmacyDb = {
   },
 
   async restockMedicine(id: string, addQty: number, actor?: StaffUser | null): Promise<PharmacyMedicine> {
+    if (!actor || !actor.permissions.includes('users.manage')) {
+      throw new Error('Only Admin accounts can add new stock.')
+    }
     const delta = Math.max(1, Math.round(addQty))
     const db = await openDb()
     const tx = db.transaction(['medicines', 'syncOutbox'], 'readwrite')

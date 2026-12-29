@@ -104,6 +104,8 @@ export type LabTemplateField = {
   type: TemplateFieldType
   unit?: string
   referenceRange?: string
+  criticalLow?: number
+  criticalHigh?: number
   options?: string[]
   required?: boolean
   placeholder?: string

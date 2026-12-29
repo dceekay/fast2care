@@ -1,5 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from "express";
-import type { Pool, RowDataPacket } from "mysql2/promise";
+import { randomUUID } from "node:crypto";
+import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import {
@@ -110,6 +111,142 @@ function mapSaleRow(row: RowDataPacket) {
 
 export function createLimsRouter(pool: Pool, config: AppConfig) {
   const router = express.Router();
+  const highValueSaleThresholdNgn = 250_000;
+
+  const notifyAdmins = async (
+    conn: PoolConnection,
+    notification: { type: "low_stock" | "high_sale"; title: string; body: string },
+  ) => {
+    const [admins] = await conn.query<RowDataPacket[]>(
+      "SELECT id FROM staff_users WHERE role = 'admin' AND is_active = 1",
+    );
+    for (const admin of admins) {
+      await conn.query(
+        `INSERT INTO staff_notifications (id, recipient_user_id, type, title, body)
+         VALUES (?, ?, ?, ?, ?)`,
+        [`notif-${randomUUID()}`, String(admin.id), notification.type, notification.title, notification.body],
+      );
+    }
+  };
+
+  const recordShiftAudit = async (
+    conn: PoolConnection,
+    input: { actorName: string; action: string; summary: string; severity?: "info" | "warning" },
+  ) => {
+    await conn.query(
+      `INSERT INTO audit_logs (id, category, severity, actor_name, actor_role, action, summary)
+       VALUES (?, 'auth', ?, ?, 'pharmacist', ?, ?)`,
+      [`act-${randomUUID()}`, input.severity ?? "info", input.actorName, input.action, input.summary],
+    );
+  };
+
+  const ensurePharmacyShift = async (userId: string, fullName: string) => {
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [lockRows] = await conn.query<RowDataPacket[]>(
+        "SELECT GET_LOCK('fast2care_pharmacy_shift_handoff', 5) AS acquired",
+      );
+      if (Number(lockRows[0]?.acquired) !== 1) {
+        throw new Error("Could not safely acquire the pharmacy shift handoff lock.");
+      }
+      const [rows] = await conn.query<RowDataPacket[]>(
+        "SELECT * FROM pharmacy_shifts WHERE status IN ('active', 'on_break') ORDER BY started_at DESC",
+      );
+      const openShifts = rows;
+      const otherShifts = openShifts.filter((row) => String(row.staff_user_id) !== userId);
+      for (const prior of otherShifts) {
+        const priorName = String(prior.staff_name);
+        await conn.query(
+          "UPDATE pharmacy_shifts SET status = 'closed', ended_at = CURRENT_TIMESTAMP, end_reason = 'handoff' WHERE id = ? AND status IN ('active', 'on_break')",
+          [String(prior.id)],
+        );
+        await recordShiftAudit(conn, {
+          actorName: priorName,
+          action: "Pharmacy Shift Handed Over",
+          summary: `${priorName}'s shift was closed because ${fullName} signed in.`,
+        });
+      }
+
+      const own = openShifts.find((row) => String(row.staff_user_id) === userId);
+      let shiftId = own ? String(own.id) : `shift-${randomUUID()}`;
+      const sameDay = own && asDate(own.started_at).toDateString() === new Date().toDateString();
+      const hasBeenInactive = own && String(own.status) === "active"
+        && Date.now() - asDate(own.last_activity_at).getTime() > 30 * 60 * 1000;
+      if (own && sameDay && !hasBeenInactive) {
+        if (String(own.status) === "on_break") {
+          await conn.query(
+            "UPDATE pharmacy_shifts SET status = 'active', last_activity_at = CURRENT_TIMESTAMP, break_started_at = NULL WHERE id = ?",
+            [shiftId],
+          );
+          await recordShiftAudit(conn, {
+            actorName: fullName,
+            action: "Pharmacy Shift Resumed",
+            summary: `${fullName} resumed the pharmacy shift.`,
+          });
+        } else {
+          await conn.query(
+            "UPDATE pharmacy_shifts SET last_activity_at = CURRENT_TIMESTAMP WHERE id = ?",
+            [shiftId],
+          );
+        }
+      } else {
+        if (own) {
+          await conn.query(
+            "UPDATE pharmacy_shifts SET status = 'closed', ended_at = CURRENT_TIMESTAMP, end_reason = 'inactivity' WHERE id = ?",
+            [String(own.id)],
+          );
+          await recordShiftAudit(conn, {
+            actorName: fullName,
+            action: "Pharmacy Shift Auto-Closed",
+            summary: `${fullName}'s prior shift was closed when a new shift started.`,
+            severity: "warning",
+          });
+        }
+        shiftId = `shift-${randomUUID()}`;
+        await conn.query(
+          `INSERT INTO pharmacy_shifts (id, staff_user_id, staff_name, status)
+           VALUES (?, ?, ?, 'active')`,
+          [shiftId, userId, fullName],
+        );
+        await recordShiftAudit(conn, {
+          actorName: fullName,
+          action: "Pharmacy Shift Started",
+          summary: `${fullName} started a pharmacy shift.`,
+        });
+      }
+
+      const [currentRows] = await conn.query<RowDataPacket[]>(
+        "SELECT * FROM pharmacy_shifts WHERE id = ? LIMIT 1",
+        [shiftId],
+      );
+      await conn.commit();
+      return currentRows[0] ?? null;
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    } finally {
+      await conn.query("SELECT RELEASE_LOCK('fast2care_pharmacy_shift_handoff')").catch(() => {});
+      conn.release();
+    }
+  };
+
+  const asDate = (value: unknown) => (value instanceof Date ? value : new Date(String(value)));
+
+  const mapShift = (row: RowDataPacket | null) =>
+    row
+      ? {
+          id: String(row.id),
+          userId: String(row.staff_user_id),
+          fullName: String(row.staff_name),
+          status: String(row.status),
+          startedAt: asDate(row.started_at).toISOString(),
+          lastActiveAt: asDate(row.last_activity_at).toISOString(),
+          breakStartedAt: row.break_started_at ? asDate(row.break_started_at).toISOString() : undefined,
+          endedAt: row.ended_at ? asDate(row.ended_at).toISOString() : undefined,
+          endReason: row.end_reason ? String(row.end_reason) : undefined,
+        }
+      : null;
 
   const requireAuth = (req: AuthedRequest, res: Response, next: NextFunction) => {
     const header = req.headers.authorization;
@@ -164,6 +301,11 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
         return;
       }
       const user = mapUserRow(row);
+      await pool.query(
+        `INSERT INTO audit_logs (id, category, severity, actor_name, actor_role, action, summary)
+         VALUES (?, 'auth', 'info', ?, ?, 'Staff Sign In', ?)` ,
+        [`act-${randomUUID()}`, user.fullName, user.role, `${user.fullName} (@${user.username}) signed into the portal.`],
+      );
       const ttl = body.rememberMe ? 5 * 24 * 60 * 60 : 12 * 60 * 60;
       const token = signAuthToken(
         {
@@ -176,7 +318,10 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
         config.jwtSecret,
         ttl,
       );
-      res.json({ token, user });
+      const pharmacyShift = user.role === "pharmacist"
+        ? mapShift(await ensurePharmacyShift(user.id, user.fullName))
+        : null;
+      res.json({ token, user, pharmacyShift });
     } catch (err) {
       next(err);
     }
@@ -197,6 +342,167 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
       next(err);
     }
   });
+
+  router.post("/pharmacy/shift/start", requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      if (req.auth!.role !== "pharmacist") {
+        res.status(403).json({ error: "Only pharmacists can start a pharmacy shift." });
+        return;
+      }
+      const shift = await ensurePharmacyShift(req.auth!.sub, req.auth!.fullName);
+      res.json({ shift: mapShift(shift) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get("/pharmacy/shift", requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      if (req.auth!.role !== "pharmacist") {
+        res.status(403).json({ error: "Only pharmacists have pharmacy shifts." });
+        return;
+      }
+      const [rows] = await pool.query<RowDataPacket[]>(
+        "SELECT * FROM pharmacy_shifts WHERE staff_user_id = ? ORDER BY started_at DESC LIMIT 1",
+        [req.auth!.sub],
+      );
+      const shift = rows[0] ?? null;
+      if (
+        shift &&
+        String(shift.status) === "active" &&
+        Date.now() - asDate(shift.last_activity_at).getTime() > 30 * 60 * 1000
+      ) {
+        const conn = await pool.getConnection();
+        try {
+          const [result] = await conn.query(
+            "UPDATE pharmacy_shifts SET status = 'closed', ended_at = CURRENT_TIMESTAMP, end_reason = 'inactivity' WHERE id = ? AND status = 'active'",
+            [String(shift.id)],
+          );
+          if ((result as { affectedRows?: number }).affectedRows) {
+            await recordShiftAudit(conn, {
+              actorName: String(shift.staff_name),
+              action: "Pharmacy Shift Auto-Closed",
+              summary: `${String(shift.staff_name)}'s shift was auto-closed after 30 minutes without activity.`,
+              severity: "warning",
+            });
+          }
+        } finally {
+          conn.release();
+        }
+        res.json({ shift: { ...mapShift(shift), status: "closed", endReason: "inactivity" } });
+        return;
+      }
+      res.json({ shift: mapShift(shift) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post("/pharmacy/shift/activity", requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      if (req.auth!.role !== "pharmacist") {
+        res.status(403).json({ error: "Only pharmacists can update pharmacy shift activity." });
+        return;
+      }
+      await pool.query(
+        "UPDATE pharmacy_shifts SET last_activity_at = CURRENT_TIMESTAMP WHERE staff_user_id = ? AND status = 'active'",
+        [req.auth!.sub],
+      );
+      res.json({ status: "active" });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post("/pharmacy/shift/end", requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      if (req.auth!.role !== "pharmacist") {
+        res.status(403).json({ error: "Only pharmacists can end pharmacy shifts." });
+        return;
+      }
+      const body = z.object({ reason: z.enum(["break", "end", "inactivity", "handoff"]) }).parse(req.body);
+      const isBreak = body.reason === "break";
+      const conn = await pool.getConnection();
+      try {
+        await conn.beginTransaction();
+        const [rows] = await conn.query<RowDataPacket[]>(
+          "SELECT * FROM pharmacy_shifts WHERE staff_user_id = ? AND status IN ('active', 'on_break') ORDER BY started_at DESC LIMIT 1 FOR UPDATE",
+          [req.auth!.sub],
+        );
+        const shift = rows[0];
+        if (shift) {
+          await conn.query(
+            isBreak
+              ? "UPDATE pharmacy_shifts SET status = 'on_break', break_started_at = CURRENT_TIMESTAMP WHERE id = ?"
+              : "UPDATE pharmacy_shifts SET status = 'closed', ended_at = CURRENT_TIMESTAMP, end_reason = ? WHERE id = ?",
+            isBreak ? [String(shift.id)] : [body.reason, String(shift.id)],
+          );
+          await recordShiftAudit(conn, {
+            actorName: req.auth!.fullName,
+            action: isBreak ? "Pharmacy Break Started" : "Pharmacy Shift Ended",
+            summary: isBreak
+              ? `${req.auth!.fullName} signed out for a break.`
+              : `${req.auth!.fullName}'s shift ended by ${body.reason}.`,
+            severity: body.reason === "inactivity" ? "warning" : "info",
+          });
+        }
+        await conn.commit();
+      } catch (err) {
+        await conn.rollback();
+        throw err;
+      } finally {
+        conn.release();
+      }
+      res.json({ status: isBreak ? "on_break" : "closed" });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get(
+    "/notifications",
+    requireAuth,
+    requirePerm("users.manage"),
+    async (req: AuthedRequest, res, next) => {
+      try {
+        const [rows] = await pool.query<RowDataPacket[]>(
+          `SELECT id, type, title, body, created_at
+           FROM staff_notifications
+           WHERE recipient_user_id = ? AND read_at IS NULL
+           ORDER BY created_at DESC LIMIT 50`,
+          [req.auth!.sub],
+        );
+        res.json({
+          notifications: rows.map((row) => ({
+            id: String(row.id),
+            type: String(row.type),
+            title: String(row.title),
+            body: String(row.body),
+            createdAt: asDate(row.created_at).toISOString(),
+          })),
+        });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.post(
+    "/notifications/:id/read",
+    requireAuth,
+    requirePerm("users.manage"),
+    async (req: AuthedRequest, res, next) => {
+      try {
+        await pool.query(
+          "UPDATE staff_notifications SET read_at = CURRENT_TIMESTAMP WHERE id = ? AND recipient_user_id = ? AND read_at IS NULL",
+          [req.params.id, req.auth!.sub],
+        );
+        res.json({ status: "read" });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
 
   // --- RBAC USERS ---
   router.get("/users", requireAuth, requirePerm("users.manage"), async (_req, res, next) => {
@@ -522,7 +828,31 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
 
         await conn.beginTransaction();
 
+        const incomingIds = body.medicines.map((medicine) => String(medicine.id ?? "")).filter(Boolean);
+        const existingStock = new Map<string, { stockQty: number; reorderLevel: number; alerted: boolean }>();
+        if (incomingIds.length > 0) {
+          const placeholders = incomingIds.map(() => "?").join(",");
+          const [stockRows] = await conn.query<RowDataPacket[]>(
+            `SELECT id, stock_qty, reorder_level, low_stock_alerted FROM pharmacy_medicines WHERE id IN (${placeholders})`,
+            incomingIds,
+          );
+          for (const row of stockRows) {
+            existingStock.set(String(row.id), {
+              stockQty: Number(row.stock_qty),
+              reorderLevel: Number(row.reorder_level),
+              alerted: Boolean(row.low_stock_alerted),
+            });
+          }
+        }
+
         for (const m of body.medicines) {
+          const medicineId = String(m.id);
+          const stockQty = Number(m.stockQty ?? 0);
+          const reorderLevel = Number(m.reorderLevel ?? 10);
+          const previousStock = existingStock.get(medicineId);
+          const crossedIntoLowStock =
+            stockQty <= reorderLevel &&
+            (!previousStock || !previousStock.alerted);
           await conn.query(
             `INSERT INTO pharmacy_medicines
              (id, sku, barcode, photo_data_url, name, category, unit, batch_number, expiry_date, nafdac_no, stock_qty, reorder_level, cost_price_ngn, selling_price_ngn, discount_eligible)
@@ -535,7 +865,7 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
                cost_price_ngn = VALUES(cost_price_ngn), selling_price_ngn = VALUES(selling_price_ngn),
                discount_eligible = VALUES(discount_eligible)`,
             [
-              String(m.id),
+              medicineId,
               String(m.sku),
               String(m.barcode ?? ""),
               typeof m.photoDataUrl === "string" && m.photoDataUrl.length > 0 ? m.photoDataUrl : null,
@@ -545,21 +875,35 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
               String(m.batchNumber),
               String(m.expiryDate),
               String(m.nafdacNo ?? ""),
-              Number(m.stockQty ?? 0),
-              Number(m.reorderLevel ?? 10),
+              stockQty,
+              reorderLevel,
               Number(m.costPriceNgn ?? 0),
               Number(m.sellingPriceNgn ?? 0),
               m.discountEligible === false ? 0 : 1,
             ],
           );
+          if (crossedIntoLowStock) {
+            await notifyAdmins(conn, {
+              type: "low_stock",
+              title: `Low stock: ${String(m.name ?? "Medicine")}`,
+              body: `${String(m.name ?? "Medicine")} has ${stockQty} ${String(m.unit ?? "units")} left (reorder level: ${reorderLevel}).`,
+            });
+            await conn.query("UPDATE pharmacy_medicines SET low_stock_alerted = 1 WHERE id = ?", [medicineId]);
+          } else if (stockQty > reorderLevel && previousStock?.alerted) {
+            await conn.query("UPDATE pharmacy_medicines SET low_stock_alerted = 0 WHERE id = ?", [medicineId]);
+          }
         }
 
         let syncedSales = 0;
         for (const s of body.sales) {
+          const createdDate =
+            typeof s.createdAt === "string" && !Number.isNaN(Date.parse(s.createdAt))
+              ? new Date(s.createdAt)
+              : new Date();
           const [resIns] = await conn.query(
             `INSERT IGNORE INTO pharmacy_sales
-             (id, receipt_no, items_json, subtotal_ngn, discount_ngn, net_total_ngn, payment_method, customer_name, customer_phone, dispensed_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (id, receipt_no, items_json, subtotal_ngn, discount_ngn, net_total_ngn, payment_method, customer_name, customer_phone, dispensed_by, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               String(s.id),
               String(s.receiptNo),
@@ -571,9 +915,20 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
               String(s.customerName ?? "Walk-In Customer"),
               String(s.customerPhone ?? ""),
               String(s.dispensedBy ?? "Fast2Care Pharmacist"),
+              createdDate,
             ],
           );
-          if ((resIns as { affectedRows?: number }).affectedRows) syncedSales += 1;
+          if ((resIns as { affectedRows?: number }).affectedRows) {
+            syncedSales += 1;
+            const saleTotal = Number(s.netTotalNgn ?? 0);
+            if (saleTotal >= highValueSaleThresholdNgn) {
+              await notifyAdmins(conn, {
+                type: "high_sale",
+                title: `High-value sale: ₦${saleTotal.toLocaleString("en-NG")}`,
+                body: `Receipt ${String(s.receiptNo ?? "")} was recorded by ${String(s.dispensedBy ?? "the pharmacy team")} for ₦${saleTotal.toLocaleString("en-NG")}.`,
+              });
+            }
+          }
         }
 
         await conn.commit();

@@ -12,6 +12,18 @@ CREATE TABLE IF NOT EXISTS staff_users (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS staff_notifications (
+  id VARCHAR(96) PRIMARY KEY,
+  recipient_user_id VARCHAR(64) NOT NULL,
+  type VARCHAR(32) NOT NULL,
+  title VARCHAR(180) NOT NULL,
+  body TEXT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  read_at DATETIME NULL,
+  INDEX idx_staff_notification_unread (recipient_user_id, read_at, created_at),
+  CONSTRAINT fk_staff_notification_user FOREIGN KEY (recipient_user_id) REFERENCES staff_users(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS lab_templates (
   id VARCHAR(64) PRIMARY KEY,
   code VARCHAR(32) NOT NULL,
@@ -80,6 +92,7 @@ CREATE TABLE IF NOT EXISTS pharmacy_medicines (
   nafdac_no VARCHAR(64) NOT NULL DEFAULT '',
   stock_qty INT NOT NULL DEFAULT 0,
   reorder_level INT NOT NULL DEFAULT 10,
+  low_stock_alerted TINYINT(1) NOT NULL DEFAULT 0,
   cost_price_ngn INT NOT NULL DEFAULT 0,
   selling_price_ngn INT NOT NULL DEFAULT 0,
   discount_eligible TINYINT(1) NOT NULL DEFAULT 1,
@@ -114,6 +127,22 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   amount_ngn INT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_audit_created (created_at)
+);
+
+CREATE TABLE IF NOT EXISTS pharmacy_shifts (
+  id VARCHAR(96) PRIMARY KEY,
+  staff_user_id VARCHAR(64) NOT NULL,
+  staff_name VARCHAR(160) NOT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'active',
+  started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_activity_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  break_started_at DATETIME NULL,
+  ended_at DATETIME NULL,
+  end_reason VARCHAR(24) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_pharmacy_shift_staff_status (staff_user_id, status),
+  INDEX idx_pharmacy_shift_status_activity (status, last_activity_at),
+  CONSTRAINT fk_pharmacy_shift_staff FOREIGN KEY (staff_user_id) REFERENCES staff_users(id) ON DELETE RESTRICT
 );
 
 CREATE TABLE IF NOT EXISTS audit_verdicts (

@@ -1,5 +1,9 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { PrintDocumentModal } from '../components/portal/PrintDocumentModal'
+import {
+  SweetConfirmModal,
+  type SweetConfirmConfig,
+} from '../components/portal/SweetConfirmModal'
 import { Icon } from '../components/ui/Icon'
 import { useAuth } from '../context/useAuth'
 import { formatNaira } from '../data/labTests'
@@ -31,6 +35,7 @@ export function ReceptionPage() {
   const [clinicalNotes, setClinicalNotes] = useState('')
 
   const [printBatch, setPrintBatch] = useState<LabRequest[] | null>(null)
+  const [confirmConfig, setConfirmConfig] = useState<SweetConfirmConfig | null>(null)
   const [toast, setToast] = useState<string | null>(null)
 
   const filteredTemplates = useMemo(() => {
@@ -71,8 +76,7 @@ export function ReceptionPage() {
     }
   }
 
-  const handleCreateOrder = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
+  const executeCreateOrder = () => {
     if (!user || selectedTplIds.length === 0 || !fullName.trim()) return
 
     let patient = patients.find((p) => p.id === selectedPatientId)
@@ -97,6 +101,7 @@ export function ReceptionPage() {
       actor: user,
     })
 
+    setConfirmConfig(null)
     setPatients(limsStore.listPatients())
     setRequests(limsStore.listRequests())
     setSelectedTplIds([])
@@ -109,6 +114,28 @@ export function ReceptionPage() {
     setPrintBatch(created)
     setToast(`Created ${created.length} lab order(s) for ${patient.fullName}.`)
     window.setTimeout(() => setToast(null), 3500)
+  }
+
+  const handleCreateOrder = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!user || selectedTplIds.length === 0 || !fullName.trim()) return
+    setConfirmConfig({
+      tone: 'success',
+      title: 'Are you sure you want to create this lab order?',
+      message: 'Please confirm the patient name, selected tests, and payment before printing the receipt.',
+      details: [
+        { label: 'Patient', value: fullName.trim() },
+        { label: 'Tests Ordered', value: `${selectedTplIds.length} test(s)` },
+        { label: 'Payment Method', value: paymentMethod.toUpperCase() },
+        ...(cleanDiscount > 0
+          ? [{ label: 'Discount', value: `−${formatNaira(cleanDiscount)}` }]
+          : []),
+        { label: 'Amount to Collect', value: formatNaira(netTotal), highlight: true },
+      ],
+      confirmLabel: 'Yes, Create Order',
+      cancelLabel: 'Go Back',
+      onConfirm: executeCreateOrder,
+    })
   }
 
   return (
@@ -358,6 +385,11 @@ export function ReceptionPage() {
           onClose={() => setPrintBatch(null)}
         />
       )}
+
+      <SweetConfirmModal
+        config={confirmConfig}
+        onClose={() => setConfirmConfig(null)}
+      />
     </div>
   )
 }

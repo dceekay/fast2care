@@ -528,6 +528,47 @@ function buildTemplateFromCatalog(test: LabTest): LabTemplate {
 
 const EXTRA_TEMPLATES: readonly LabTemplate[] = [
   {
+    id: 'reticulocyte-count-demo',
+    code: 'HEM-24',
+    name: 'Reticulocyte Count',
+    category: 'Haematology',
+    formType: 'numeric_table',
+    specimen: 'Whole Blood (EDTA)',
+    reportTitle: 'HAEMATOLOGY REPORT',
+    priceNgn: 0,
+    turnaroundTime: 'Demo draft',
+    notes: 'Demonstration template. Add lab-approved reference ranges and price before activation.',
+    isActive: false,
+    createdAt: SEED_ISO,
+    updatedAt: SEED_ISO,
+    fields: [
+      { key: 'reticulocyte_percent', label: 'Reticulocyte Count', type: 'number', unit: '%', required: true },
+      { key: 'reticulocyte_comment', label: 'Comment', type: 'textarea', placeholder: 'Optional laboratory comment' },
+    ],
+  },
+  {
+    id: 'rad-chest-xray-report', code: 'RAD-XR-01', name: 'Chest X-ray Report', category: 'Radiology',
+    formType: 'narrative_report', specimen: 'Chest X-ray', reportTitle: 'RADIOLOGY REPORT',
+    priceNgn: 0, turnaroundTime: 'Draft', notes: 'Draft template. Confirm reporting workflow and price before activation.',
+    isActive: false, createdAt: SEED_ISO, updatedAt: SEED_ISO,
+    fields: [
+      { key: 'technique', label: 'Technique / Views', type: 'text', placeholder: 'e.g. PA chest', required: true },
+      { key: 'findings', label: 'Findings', type: 'textarea', placeholder: 'Describe the radiographic findings', required: true },
+      { key: 'impression', label: 'Impression', type: 'textarea', placeholder: 'Radiologist impression', required: true },
+    ],
+  },
+  {
+    id: 'rad-general-ultrasound-report', code: 'RAD-US-01', name: 'General Ultrasound Report', category: 'Radiology',
+    formType: 'narrative_report', specimen: 'Ultrasound Study', reportTitle: 'RADIOLOGY REPORT',
+    priceNgn: 0, turnaroundTime: 'Draft', notes: 'Draft template. Confirm reporting workflow and price before activation.',
+    isActive: false, createdAt: SEED_ISO, updatedAt: SEED_ISO,
+    fields: [
+      { key: 'study_region', label: 'Study / Region', type: 'text', placeholder: 'e.g. Abdominal ultrasound', required: true },
+      { key: 'findings', label: 'Findings', type: 'textarea', placeholder: 'Describe the sonographic findings', required: true },
+      { key: 'impression', label: 'Impression', type: 'textarea', placeholder: 'Radiologist impression', required: true },
+    ],
+  },
+  {
     id: 'thyroid-panel',
     code: 'CHM-23',
     name: 'Thyroid Function Panel (TSH, Free T3, Free T4)',

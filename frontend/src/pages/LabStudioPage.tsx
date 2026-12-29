@@ -9,6 +9,7 @@ import type {
   TemplateFieldType,
   TemplateFormType,
 } from '../types/lims'
+import { evaluateFieldValue } from '../utils/clinicalFlags'
 
 const CATEGORIES = [
   'All',
@@ -16,6 +17,7 @@ const CATEGORIES = [
   'Chemical Pathology',
   'Microbiology',
   'Serology',
+  'Radiology',
 ] as const
 
 const FIELD_TYPES: readonly TemplateFieldType[] = [
@@ -78,6 +80,7 @@ export function LabStudioPage() {
   const [editing, setEditing] = useState<LabTemplate | null>(null)
   const [isNewDraft, setIsNewDraft] = useState(false)
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
+  const [previewValues, setPreviewValues] = useState<Record<string, string>>({})
 
   const showToast = (type: 'ok' | 'err', text: string) => {
     setToast({ type, text })
@@ -124,6 +127,7 @@ export function LabStudioPage() {
 
   const openEditor = (tpl: LabTemplate) => {
     setIsNewDraft(false)
+    setPreviewValues({})
     setEditing({
       ...tpl,
       fields: tpl.fields.map((f) => ({ ...f, options: f.options ? [...f.options] : undefined })),
@@ -132,6 +136,7 @@ export function LabStudioPage() {
 
   const openNewTemplate = () => {
     setIsNewDraft(true)
+    setPreviewValues({})
     setEditing(createBlankTemplate())
   }
 
@@ -195,7 +200,7 @@ export function LabStudioPage() {
     try {
       limsStore.resetTemplatesToDefault(user)
       refresh()
-      showToast('ok', 'Restored all 47 official Fast2Care Kano templates & default Naira prices.')
+      showToast('ok', 'Restored all 50 seeded laboratory and radiology templates with configured prices.')
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Unable to reset.')
     }
@@ -525,6 +530,21 @@ export function LabStudioPage() {
                         onChange={(e) => updateField(idx, { referenceRange: e.target.value })}
                         aria-label="Reference range"
                       />
+                      {field.type === 'number' && (
+                        <div className="studio-critical-range">
+                          <label>
+                            Critical low
+                            <input type="number" step="any" placeholder="Unset" value={field.criticalLow ?? ''}
+                              onChange={(e) => updateField(idx, { criticalLow: e.target.value === '' ? undefined : Number(e.target.value) })} />
+                          </label>
+                          <label>
+                            Critical high
+                            <input type="number" step="any" placeholder="Unset" value={field.criticalHigh ?? ''}
+                              onChange={(e) => updateField(idx, { criticalHigh: e.target.value === '' ? undefined : Number(e.target.value) })} />
+                          </label>
+                          <small>Only enter lab-approved critical limits.</small>
+                        </div>
+                      )}
                       {field.type === 'select' && (
                         <input
                           type="text"
@@ -555,6 +575,31 @@ export function LabStudioPage() {
                   ))}
                 </div>
               </div>
+
+              <section className="studio-live-preview" aria-live="polite">
+                <div className="studio-fields-head">
+                  <h3>Live Report Preview</h3>
+                  <span>Example results update as you type</span>
+                </div>
+                <div className="studio-preview-paper">
+                  <div className="studio-preview-title">{editing.reportTitle || 'FAST2CARE REPORT'}</div>
+                  <p>{editing.name || 'New test'} · {editing.specimen || 'Specimen not set'} · {new Date().toLocaleDateString('en-NG')}</p>
+                  <div className="studio-preview-fields">
+                    {editing.fields.map((field) => (
+                      <label key={field.key}>
+                        <span>{field.label}<small>{field.unit ? ` · ${field.unit}` : ''}{field.referenceRange ? ` · Ref ${field.referenceRange}` : ''}</small></span>
+                        <input value={previewValues[field.key] ?? ''} placeholder="Enter preview result"
+                          onChange={(e) => setPreviewValues((prev) => ({ ...prev, [field.key]: e.target.value }))} />
+                        {(() => {
+                          const status = evaluateFieldValue(previewValues[field.key], field.referenceRange, { low: field.criticalLow, high: field.criticalHigh })
+                          return status.label ? <em className={`flag-pill flag-${status.level}`}>{status.label}</em> : null
+                        })()}
+                      </label>
+                    ))}
+                  </div>
+                  <div className="studio-preview-sign">Prepared by ____________________ <span>Scientist / Technician signature ____________________</span></div>
+                </div>
+              </section>
 
               <div className="studio-modal-foot">
                 <button
