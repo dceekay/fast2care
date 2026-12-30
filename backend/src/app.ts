@@ -27,6 +27,7 @@ const services = [
 export function createApp(config: AppConfig, pool?: Pool) {
   const app = express();
 
+  app.set("trust proxy", 1);
   app.disable("x-powered-by");
   app.use(helmet());
   app.use(

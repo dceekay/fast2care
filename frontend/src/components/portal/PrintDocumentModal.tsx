@@ -16,7 +16,7 @@ type PrintDocumentModalProps = {
 
 export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentModalProps) {
   const primary = requests[0]
-  const [qrDataUrl, setQrDataUrl] = useState<string>('')
+  const [qrById, setQrById] = useState<Record<string, string>>({})
   const [copiedLink, setCopiedLink] = useState(false)
 
   const verifyUrl = primary
@@ -24,24 +24,33 @@ export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentMod
     : ''
 
   useEffect(() => {
-    if (!verifyUrl) return
+    if (requests.length === 0) return
     let cancelled = false
-    QRCode.toDataURL(verifyUrl, {
-      width: 180,
-      margin: 1,
-      color: { dark: '#0F163B', light: '#FFFFFF' },
-    })
-      .then((url) => {
-        if (!cancelled) setQrDataUrl(url)
+    Promise.all(
+      requests.map(async (r) => {
+        const url = `${window.location.origin}/verify/lab/${encodeURIComponent(r.requestNumber)}`
+        const dataUrl = await QRCode.toDataURL(url, {
+          width: 160,
+          margin: 1,
+          color: { dark: '#0F163B', light: '#FFFFFF' },
+        })
+        return [r.id, dataUrl] as const
+      }),
+    )
+      .then((entries) => {
+        if (!cancelled) {
+          setQrById(Object.fromEntries(entries))
+        }
       })
       .catch(() => {})
     return () => {
       cancelled = true
     }
-  }, [verifyUrl])
+  }, [requests])
 
   if (!primary) return null
 
+  const primaryQr = qrById[primary.id] ?? ''
   const grossTotal = requests.reduce((sum, r) => sum + r.template.priceNgn, 0)
   const totalDiscount = requests.reduce((sum, r) => sum + (r.discountNgn || 0), 0)
   const netPaid = Math.max(0, grossTotal - totalDiscount)
@@ -56,7 +65,7 @@ export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentMod
   const waMessage =
     mode === 'report'
       ? `Hello ${primary.patient.fullName}, your Fast2Care lab report (${primary.template.name} · ${primary.requestNumber}) is ready! View & verify from home here: ${verifyUrl}`
-      : `Hello ${primary.patient.fullName}, thank you for visiting Fast2Care Kano. Your lab slip code is ${primary.requestNumber}. No need to wait—check your result from home when ready: ${verifyUrl}`
+      : `Hello ${primary.patient.fullName}, thank you for visiting Fast2Care Kano. Your lab slip code is ${primary.requestNumber}. Scan your QR code or open this link from home to check status & view your result: ${verifyUrl}`
 
   const handleCopyLink = async () => {
     const ok = await copyTextToClipboard(verifyUrl)
@@ -72,9 +81,13 @@ export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentMod
         <div className="studio-modal-head no-print">
           <div>
             <span className="portal-kicker">
-              {mode === 'report' ? 'OFFICIAL A4 LAB REPORT' : 'PATIENT QR RECEIPT SLIP'}
+              {mode === 'report'
+                ? 'OFFICIAL 1-PAGE LAB REPORT'
+                : '1-PAGE PATIENT QR RECEIPT SLIP'}
             </span>
-            <h2>{primary.requestNumber} · {primary.patient.fullName}</h2>
+            <h2>
+              {primary.requestNumber} · {primary.patient.fullName}
+            </h2>
           </div>
           <div className="studio-top-actions">
             <button type="button" className="btn-portal-ghost" onClick={handleCopyLink}>
@@ -103,24 +116,38 @@ export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentMod
           </div>
         </div>
 
-        {/* Printable Sheet */}
-        <div className={mode === 'receipt' ? 'printable-sheet receipt-compact' : 'printable-sheet'}>
+        {/* Printable Sheet — strictly constrained to 1 single A4 page */}
+        <div
+          className={
+            mode === 'receipt'
+              ? 'printable-sheet receipt-compact one-page-sheet'
+              : 'printable-sheet report-compact one-page-sheet'
+          }
+        >
           <div className="print-letterhead">
             <div className="print-brand-left">
-              <img src={fast2careLogo} alt="Fast2Care logo" width={64} height={50} />
+              <img src={fast2careLogo} alt="Fast2Care logo" width={54} height={42} />
               <div>
                 <h1>FAST2CARE LABORATORY &amp; DIAGNOSTICS CENTER</h1>
-                <p>{SITE_INFO.streetArea}, {SITE_INFO.landmarks}, {SITE_INFO.cityCountry}</p>
+                <p>
+                  {SITE_INFO.streetArea}, {SITE_INFO.landmarks}, {SITE_INFO.cityCountry}
+                </p>
                 <p className="mono-num">
                   Tel: {SITE_INFO.primaryPhoneDisplay}, {SITE_INFO.secondaryPhoneDisplay}
                 </p>
               </div>
             </div>
 
-            {qrDataUrl && (
+            {primaryQr && (
               <div className="print-qr-block">
-                <img src={qrDataUrl} alt={`Verification QR for ${primary.requestNumber}`} width={96} height={96} />
+                <img
+                  src={primaryQr}
+                  alt={`Verification & status QR for ${primary.requestNumber}`}
+                  width={76}
+                  height={76}
+                />
                 <span className="mono-num">{primary.requestNumber}</span>
+                <small className="print-qr-hint">Verify / Check Status</small>
               </div>
             )}
           </div>
@@ -153,30 +180,51 @@ export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentMod
 
           {mode === 'receipt' ? (
             <div className="print-receipt-body">
-              <h2 className="print-doc-title">WALK-IN TEST RECEIPT &amp; HOME RESULT SLIP</h2>
+              <h2 className="print-doc-title">
+                WALK-IN TEST RECEIPT · SCAN QR TO VERIFY OR CHECK STATUS
+              </h2>
               <table className="print-table">
                 <thead>
                   <tr>
-                    <th>Code</th>
+                    <th>Test Code</th>
                     <th>Test Ordered</th>
                     <th>Est. Ready</th>
                     <th>Price</th>
+                    <th style={{ textAlign: 'center' }}>Test QR</th>
                   </tr>
                 </thead>
                 <tbody>
                   {requests.map((r) => (
                     <tr key={r.id}>
                       <td className="mono-num">{r.requestNumber}</td>
-                      <td><strong>{r.template.name}</strong></td>
+                      <td>
+                        <strong>{r.template.name}</strong>
+                      </td>
                       <td className="mono-num">{r.template.turnaroundTime}</td>
                       <td className="mono-num">{formatNaira(r.template.priceNgn)}</td>
+                      <td style={{ textAlign: 'center' }}>
+                        {qrById[r.id] ? (
+                          <img
+                            src={qrById[r.id]}
+                            alt={`QR for ${r.requestNumber}`}
+                            width={42}
+                            height={42}
+                            className="print-row-qr"
+                          />
+                        ) : (
+                          '—'
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
 
               <div className="print-totals-box">
-                <div><span>Subtotal:</span><strong className="mono-num">{formatNaira(grossTotal)}</strong></div>
+                <div>
+                  <span>Subtotal:</span>
+                  <strong className="mono-num">{formatNaira(grossTotal)}</strong>
+                </div>
                 {totalDiscount > 0 && (
                   <div className="discount-row">
                     <span>Customer Discount:</span>
@@ -190,9 +238,8 @@ export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentMod
               </div>
 
               <div className="print-home-notice">
-                <strong>No need to wait at the center!</strong> Scan the QR code above or open{' '}
-                <span className="mono-num">{verifyUrl}</span> from home to view and verify your
-                signed result once ready.
+                <strong>No need to wait at the center!</strong> Scan any test QR code above to
+                check live sample status or verify your signed report from home.
               </div>
 
               <div className="receipt-footer-stamp-row">
@@ -219,8 +266,13 @@ export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentMod
             <div className="print-report-body">
               <h2 className="print-doc-title">{primary.template.reportTitle}</h2>
               <p className="print-specimen-line">
-                Report date: <strong>{new Date(primary.completedAt || primary.createdAt).toLocaleDateString('en-NG', { dateStyle: 'long' })}</strong> ·{' '}
-                Specimen: <strong>{primary.template.specimen}</strong> · Referred by:{' '}
+                Report date:{' '}
+                <strong>
+                  {new Date(primary.completedAt || primary.createdAt).toLocaleDateString('en-NG', {
+                    dateStyle: 'medium',
+                  })}
+                </strong>{' '}
+                · Specimen: <strong>{primary.template.specimen}</strong> · Referred by:{' '}
                 <strong>{primary.referringHospital || 'Walk-In'}</strong>
               </p>
 
@@ -243,7 +295,9 @@ export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentMod
                     })
                     return (
                       <tr key={field.key}>
-                        <td><strong>{field.label}</strong></td>
+                        <td>
+                          <strong>{field.label}</strong>
+                        </td>
                         <td className="mono-num">
                           {val !== undefined && String(val).trim() !== '' ? String(val) : '—'}
                         </td>
@@ -283,8 +337,10 @@ export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentMod
                   <strong>{primary.completedBy || 'Pending MLS Sign-Off'}</strong>
                 </div>
                 <div>
-                  <span>Report Date · Scan QR to Verify</span>
-                  <strong>{new Date(primary.completedAt || primary.createdAt).toLocaleDateString('en-NG')}</strong>
+                  <span>Scan Top QR to Verify Authenticity</span>
+                  <strong>
+                    {new Date(primary.completedAt || primary.createdAt).toLocaleDateString('en-NG')}
+                  </strong>
                   <strong className="mono-num">{primary.requestNumber}</strong>
                 </div>
               </div>

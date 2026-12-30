@@ -4062,3 +4062,154 @@
     align-items: flex-start;
   }
 }
+
+
+/* ==========================================================================
+   Per-Test QR Styling, Live Status Strip & Strict 1-Page A4 Print Rules
+   ========================================================================== */
+
+.print-qr-hint {
+  display: block;
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--brand-emerald);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-top: 1px;
+}
+
+.print-row-qr {
+  display: inline-block;
+  border: 1px solid rgba(30, 40, 109, 0.14);
+  border-radius: 4px;
+  padding: 2px;
+  background: #ffffff;
+  vertical-align: middle;
+}
+
+.verify-progress-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.verify-step-pill {
+  text-align: center;
+  padding: 7px 6px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #f1f5f9;
+  color: #64748b;
+  border: 1px solid rgba(30, 40, 109, 0.1);
+}
+
+.verify-step-pill.active {
+  background: #ecfdf5;
+  color: #058743;
+  border-color: rgba(5, 135, 67, 0.32);
+}
+
+@media (max-width: 640px) {
+  .verify-progress-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 7mm;
+  }
+
+  .verify-public-page,
+  .verify-shell {
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    min-height: 0 !important;
+  }
+
+  .one-page-sheet {
+    max-height: 280mm !important;
+    overflow: hidden !important;
+    padding: 4px 6px !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    page-break-after: avoid !important;
+    break-after: avoid !important;
+  }
+
+  .one-page-sheet .print-letterhead {
+    padding-bottom: 6px !important;
+    margin-bottom: 6px !important;
+  }
+
+  .one-page-sheet .print-letterhead img {
+    max-height: 44px !important;
+    width: auto !important;
+  }
+
+  .one-page-sheet .print-qr-block img {
+    width: 66px !important;
+    height: 66px !important;
+    max-height: 66px !important;
+  }
+
+  .one-page-sheet .print-letterhead h1 {
+    font-size: 13.5px !important;
+  }
+
+  .one-page-sheet .print-letterhead p {
+    font-size: 10px !important;
+  }
+
+  .one-page-sheet .print-patient-bar {
+    padding: 6px 8px !important;
+    margin-bottom: 6px !important;
+    gap: 6px !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    font-size: 11px !important;
+  }
+
+  .one-page-sheet .print-doc-title {
+    margin: 5px 0 4px !important;
+    font-size: 12px !important;
+  }
+
+  .one-page-sheet .print-specimen-line {
+    margin: 0 0 6px !important;
+    font-size: 10.5px !important;
+  }
+
+  .one-page-sheet .print-table th,
+  .one-page-sheet .print-table td {
+    padding: 3.5px 6px !important;
+    font-size: 10.8px !important;
+    line-height: 1.25 !important;
+  }
+
+  .one-page-sheet .print-row-qr {
+    width: 34px !important;
+    height: 34px !important;
+  }
+
+  .one-page-sheet .print-notes-box {
+    margin-top: 6px !important;
+    padding: 6px 8px !important;
+    font-size: 10.8px !important;
+  }
+
+  .one-page-sheet .print-signoff-row {
+    margin-top: 10px !important;
+    padding-top: 8px !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    font-size: 10.5px !important;
+  }
+
+  .one-page-sheet .verify-status-banner {
+    padding: 6px 10px !important;
+    margin-bottom: 6px !important;
+  }
+}
