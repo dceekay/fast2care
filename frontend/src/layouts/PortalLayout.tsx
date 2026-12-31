@@ -16,6 +16,7 @@ import { LIMS_DATA_UPDATED_EVENT, limsStore } from '../services/limsStore'
 import { getCurrentPharmacyShift, touchPharmacyShift } from '../services/pharmacyShift'
 import {
   isLabAlarmMuted,
+  playLabUrgentAlarmBurst,
   playOneShotChime,
   setLabAlarmMuted,
   startContinuousLabAlarm,
@@ -563,7 +564,11 @@ export function PortalLayout({ children }: { children: ReactNode }) {
               title="Test loud speaker alert sound"
               onClick={() => {
                 unlockAudioContext()
-                playOneShotChime('ready')
+                if (user.role === 'lab_scientist' || user.role === 'lab_technician') {
+                  playLabUrgentAlarmBurst()
+                } else {
+                  playOneShotChime('ready')
+                }
               }}
             >
               <Volume2 size={14} />

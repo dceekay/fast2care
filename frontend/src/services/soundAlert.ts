@@ -72,13 +72,66 @@ function playHarmonicTone(
   }
 }
 
-function playLabUrgentDoubleChime() {
+function playPiercingBeep(
+  freq: number,
+  startOffsetSec: number,
+  durationSec: number,
+  gainPeak = 0.92,
+) {
+  const ctx = ensureContext()
+  if (!ctx) return
+  try {
+    const now = ctx.currentTime + startOffsetSec
+
+    // DynamicsCompressor maximizes loudness cleanly without harsh digital clipping
+    const compressor = ctx.createDynamicsCompressor()
+    compressor.threshold.setValueAtTime(-12, now)
+    compressor.knee.setValueAtTime(10, now)
+    compressor.ratio.setValueAtTime(12, now)
+    compressor.attack.setValueAtTime(0.002, now)
+    compressor.release.setValueAtTime(0.08, now)
+
+    const oscSquare = ctx.createOscillator()
+    const oscSaw = ctx.createOscillator()
+    const gain = ctx.createGain()
+
+    oscSquare.type = 'square'
+    oscSquare.frequency.setValueAtTime(freq, now)
+
+    oscSaw.type = 'sawtooth'
+    oscSaw.frequency.setValueAtTime(freq * 1.5, now) // piercing fifth harmonic
+
+    const sawGain = ctx.createGain()
+    sawGain.gain.setValueAtTime(0.45, now)
+
+    gain.gain.setValueAtTime(0.001, now)
+    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.01)
+    gain.gain.setValueAtTime(gainPeak, now + Math.max(0.02, durationSec - 0.02))
+    gain.gain.exponentialRampToValueAtTime(0.001, now + durationSec)
+
+    oscSquare.connect(gain)
+    oscSaw.connect(sawGain)
+    sawGain.connect(gain)
+    gain.connect(compressor)
+    compressor.connect(ctx.destination)
+
+    oscSquare.start(now)
+    oscSaw.start(now)
+    oscSquare.stop(now + durationSec + 0.02)
+    oscSaw.stop(now + durationSec + 0.02)
+  } catch {
+    // Ignore autoplay restrictions until user interacts
+  }
+}
+
+export function playLabUrgentAlarmBurst(): void {
   if (alarmMuted) return
-  // Loud, unmistakable clinical double-ring (A5 -> D6 -> A5 -> D6)
-  playHarmonicTone(880, 0, 0.26, 0.56, 'triangle')
-  playHarmonicTone(1174.66, 0.22, 0.3, 0.56, 'triangle')
-  playHarmonicTone(880, 0.62, 0.26, 0.52, 'triangle')
-  playHarmonicTone(1174.66, 0.84, 0.36, 0.52, 'triangle')
+  // Loud, piercing, hard-to-ignore 5-beep ER/pager siren (cuts straight through lab equipment noise)
+  playPiercingBeep(1396.91, 0.0, 0.16, 0.94)
+  playPiercingBeep(1975.53, 0.18, 0.16, 0.94)
+  playPiercingBeep(1396.91, 0.36, 0.16, 0.94)
+  playPiercingBeep(1975.53, 0.54, 0.16, 0.94)
+  playPiercingBeep(2217.46, 0.72, 0.28, 0.96)
 }
 
 export function playOneShotChime(kind: 'ready' | 'alert' | 'success'): void {
@@ -104,11 +157,11 @@ export function playOneShotChime(kind: 'ready' | 'alert' | 'success'): void {
 export function startContinuousLabAlarm(): void {
   if (alarmActive) return
   alarmActive = true
-  playLabUrgentDoubleChime()
+  playLabUrgentAlarmBurst()
   alarmTimer = window.setInterval(() => {
     if (!alarmActive) return
-    playLabUrgentDoubleChime()
-  }, 3200)
+    playLabUrgentAlarmBurst()
+  }, 1900)
 }
 
 export function stopContinuousLabAlarm(): void {
