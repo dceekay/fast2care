@@ -16,41 +16,38 @@ type PrintDocumentModalProps = {
 
 export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentModalProps) {
   const primary = requests[0]
-  const [qrById, setQrById] = useState<Record<string, string>>({})
+  const [qrDataUrl, setQrDataUrl] = useState<string>('')
   const [copiedLink, setCopiedLink] = useState(false)
 
-  const verifyUrl = primary
-    ? `${window.location.origin}/verify/lab/${encodeURIComponent(primary.requestNumber)}`
+  // Single combined code list when a patient orders multiple tests (e.g. F2C-KN-1001,F2C-KN-1002)
+  const combinedCodes =
+    mode === 'receipt'
+      ? requests.map((r) => r.requestNumber).join(',')
+      : (primary?.requestNumber ?? '')
+
+  const verifyUrl = combinedCodes
+    ? `${window.location.origin}/verify/lab/${encodeURIComponent(combinedCodes)}`
     : ''
 
   useEffect(() => {
-    if (requests.length === 0) return
+    if (!verifyUrl) return
     let cancelled = false
-    Promise.all(
-      requests.map(async (r) => {
-        const url = `${window.location.origin}/verify/lab/${encodeURIComponent(r.requestNumber)}`
-        const dataUrl = await QRCode.toDataURL(url, {
-          width: 160,
-          margin: 1,
-          color: { dark: '#0F163B', light: '#FFFFFF' },
-        })
-        return [r.id, dataUrl] as const
-      }),
-    )
-      .then((entries) => {
-        if (!cancelled) {
-          setQrById(Object.fromEntries(entries))
-        }
+    QRCode.toDataURL(verifyUrl, {
+      width: 180,
+      margin: 1,
+      color: { dark: '#0F163B', light: '#FFFFFF' },
+    })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url)
       })
       .catch(() => {})
     return () => {
       cancelled = true
     }
-  }, [requests])
+  }, [verifyUrl])
 
   if (!primary) return null
 
-  const primaryQr = qrById[primary.id] ?? ''
   const grossTotal = requests.reduce((sum, r) => sum + r.template.priceNgn, 0)
   const totalDiscount = requests.reduce((sum, r) => sum + (r.discountNgn || 0), 0)
   const netPaid = Math.max(0, grossTotal - totalDiscount)
@@ -65,7 +62,7 @@ export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentMod
   const waMessage =
     mode === 'report'
       ? `Hello ${primary.patient.fullName}, your Fast2Care lab report (${primary.template.name} · ${primary.requestNumber}) is ready! View & verify from home here: ${verifyUrl}`
-      : `Hello ${primary.patient.fullName}, thank you for visiting Fast2Care Kano. Your lab slip code is ${primary.requestNumber}. Scan your QR code or open this link from home to check status & view your result: ${verifyUrl}`
+      : `Hello ${primary.patient.fullName}, thank you for visiting Fast2Care Kano. Scan your QR code or open this link from home to check status & view all ${requests.length} test(s): ${verifyUrl}`
 
   const handleCopyLink = async () => {
     const ok = await copyTextToClipboard(verifyUrl)
@@ -138,16 +135,22 @@ export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentMod
               </div>
             </div>
 
-            {primaryQr && (
+            {qrDataUrl && (
               <div className="print-qr-block">
                 <img
-                  src={primaryQr}
-                  alt={`Verification & status QR for ${primary.requestNumber}`}
-                  width={76}
-                  height={76}
+                  src={qrDataUrl}
+                  alt={`Combined verification & status QR for ${primary.patient.fullName}`}
+                  width={80}
+                  height={80}
                 />
-                <span className="mono-num">{primary.requestNumber}</span>
-                <small className="print-qr-hint">Verify / Check Status</small>
+                <span className="mono-num">
+                  {requests.length > 1
+                    ? `${requests.length} Tests · ${primary.patient.mrn}`
+                    : primary.requestNumber}
+                </span>
+                <small className="print-qr-hint">
+                  {requests.length > 1 ? 'Scan All Tests & Status' : 'Verify / Check Status'}
+                </small>
               </div>
             )}
           </div>
@@ -181,16 +184,15 @@ export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentMod
           {mode === 'receipt' ? (
             <div className="print-receipt-body">
               <h2 className="print-doc-title">
-                WALK-IN TEST RECEIPT · SCAN QR TO VERIFY OR CHECK STATUS
+                WALK-IN TEST RECEIPT · SCAN QR ABOVE TO CHECK STATUS &amp; RESULTS
               </h2>
               <table className="print-table">
                 <thead>
                   <tr>
                     <th>Test Code</th>
-                    <th>Test Ordered</th>
+                    <th>Test / Scan Ordered</th>
                     <th>Est. Ready</th>
                     <th>Price</th>
-                    <th style={{ textAlign: 'center' }}>Test QR</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -202,19 +204,6 @@ export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentMod
                       </td>
                       <td className="mono-num">{r.template.turnaroundTime}</td>
                       <td className="mono-num">{formatNaira(r.template.priceNgn)}</td>
-                      <td style={{ textAlign: 'center' }}>
-                        {qrById[r.id] ? (
-                          <img
-                            src={qrById[r.id]}
-                            alt={`QR for ${r.requestNumber}`}
-                            width={42}
-                            height={42}
-                            className="print-row-qr"
-                          />
-                        ) : (
-                          '—'
-                        )}
-                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -238,8 +227,9 @@ export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentMod
               </div>
 
               <div className="print-home-notice">
-                <strong>No need to wait at the center!</strong> Scan any test QR code above to
-                check live sample status or verify your signed report from home.
+                <strong>No need to wait at the center!</strong> Scan the single QR code at the top
+                right to see live status for all your tests and tap any completed test to view and
+                verify its signed report from home.
               </div>
 
               <div className="receipt-footer-stamp-row">

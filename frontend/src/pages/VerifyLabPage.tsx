@@ -1,5 +1,5 @@
 import QRCode from 'qrcode'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import fast2careLogo from '../assets/fast2care-logo.png'
 import { Icon } from '../components/ui/Icon'
@@ -22,39 +22,97 @@ function statusStepIndex(status: LabRequestStatus): number {
   return idx === -1 ? 0 : idx
 }
 
+function shortStatusLabel(status: LabRequestStatus): string {
+  switch (status) {
+    case 'completed':
+      return 'Ready · Tap to View Result'
+    case 'pending_approval':
+      return 'Awaiting Final MLS Sign-Off'
+    case 'in_progress':
+      return 'Testing in Progress'
+    case 'sample_collected':
+      return 'Sample Collected'
+    case 'cancelled':
+      return 'Cancelled'
+    default:
+      return 'Logged at Reception'
+  }
+}
+
 export function VerifyLabPage() {
   const { id = '' } = useParams()
-  const [request, setRequest] = useState<LabRequest | null>(() =>
-    limsStore.findRequestByCode(id),
+  const codes = useMemo(
+    () =>
+      decodeURIComponent(id)
+        .split(',')
+        .map((c) => c.trim())
+        .filter(Boolean),
+    [id],
   )
-  const [loading, setLoading] = useState(() => !limsStore.findRequestByCode(id) && Boolean(id))
+
+  const [requests, setRequests] = useState<LabRequest[]>(() =>
+    codes
+      .map((code) => limsStore.findRequestByCode(code))
+      .filter((r): r is LabRequest => Boolean(r)),
+  )
+  const [selectedId, setSelectedId] = useState<string | null>(() => {
+    const initial = codes
+      .map((code) => limsStore.findRequestByCode(code))
+      .filter((r): r is LabRequest => Boolean(r))
+    return initial[0]?.id ?? null
+  })
+  const [loading, setLoading] = useState(() => {
+    const foundLocally = codes.filter((c) => Boolean(limsStore.findRequestByCode(c))).length
+    return codes.length > 0 && foundLocally < codes.length
+  })
   const [qrDataUrl, setQrDataUrl] = useState('')
 
   useEffect(() => {
+    if (codes.length === 0) return
     let cancelled = false
-    const localMatch = limsStore.findRequestByCode(id)
-    if (localMatch) {
-      return
-    }
-    if (!id) return
-    fetch(`${apiBridge.baseUrl}/api/public/verify/lab/${encodeURIComponent(id)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { request?: LabRequest } | null) => {
-        if (!cancelled && data?.request) setRequest(data.request)
+    const missing = codes.filter((c) => !limsStore.findRequestByCode(c))
+    if (missing.length === 0) return
+
+    Promise.all(
+      missing.map((code) =>
+        fetch(`${apiBridge.baseUrl}/api/public/verify/lab/${encodeURIComponent(code)}`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data: { request?: LabRequest } | null) => data?.request ?? null)
+          .catch(() => null),
+      ),
+    )
+      .then((fetched) => {
+        if (cancelled) return
+        const valid = fetched.filter((r): r is LabRequest => Boolean(r))
+        if (valid.length > 0) {
+          setRequests((prev) => {
+            const merged = [...prev]
+            for (const item of valid) {
+              if (!merged.some((m) => m.id === item.id)) merged.push(item)
+            }
+            return merged
+          })
+          setSelectedId((prev) => prev ?? valid[0].id)
+        }
       })
-      .catch(() => {})
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
+
     return () => {
       cancelled = true
     }
-  }, [id])
+  }, [codes])
+
+  const activeRequest = useMemo(
+    () => requests.find((r) => r.id === selectedId) ?? requests[0] ?? null,
+    [requests, selectedId],
+  )
 
   useEffect(() => {
-    if (!request) return
+    if (!activeRequest) return
     let cancelled = false
-    const verifyUrl = `${window.location.origin}/verify/lab/${encodeURIComponent(request.requestNumber)}`
+    const verifyUrl = `${window.location.origin}/verify/lab/${encodeURIComponent(activeRequest.requestNumber)}`
     QRCode.toDataURL(verifyUrl, {
       width: 148,
       margin: 1,
@@ -67,9 +125,10 @@ export function VerifyLabPage() {
     return () => {
       cancelled = true
     }
-  }, [request])
+  }, [activeRequest])
 
-  const currentStep = request ? statusStepIndex(request.status) : 0
+  const currentStep = activeRequest ? statusStepIndex(activeRequest.status) : 0
+  const readyCount = requests.filter((r) => r.status === 'completed').length
 
   return (
     <div className="verify-public-page">
@@ -79,7 +138,7 @@ export function VerifyLabPage() {
             <Icon name="arrow" className="flip-x" />
             <span>Fast2Care Home</span>
           </Link>
-          {request && request.status === 'completed' && (
+          {activeRequest && activeRequest.status === 'completed' && (
             <button
               type="button"
               className="btn-login-submit inline"
@@ -89,6 +148,53 @@ export function VerifyLabPage() {
             </button>
           )}
         </div>
+
+        {/* Combined Patient Tests List (shown whenever multiple tests are in the QR) */}
+        {requests.length > 1 && (
+          <div className="verify-multi-panel no-print">
+            <div className="verify-multi-head">
+              <div>
+                <span className="portal-kicker">ALL TESTS ON THIS RECEIPT</span>
+                <h2>
+                  {requests[0].patient.fullName} — {readyCount} of {requests.length} Ready
+                </h2>
+                <p className="portal-sub">
+                  Tap any test below to check its live status or view its verified result.
+                </p>
+              </div>
+            </div>
+
+            <div className="verify-multi-grid">
+              {requests.map((item) => {
+                const isSelected = item.id === activeRequest?.id
+                const isReady = item.status === 'completed'
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={
+                      isSelected
+                        ? 'verify-test-tile active'
+                        : 'verify-test-tile'
+                    }
+                    onClick={() => setSelectedId(item.id)}
+                  >
+                    <div className="verify-test-tile-top">
+                      <span className="mono-num studio-code">{item.requestNumber}</span>
+                      <span className={isReady ? 'flag-pill flag-normal' : 'req-status-pill st-pending'}>
+                        {isReady ? '✓ Ready' : 'In Progress'}
+                      </span>
+                    </div>
+                    <strong>{item.template.name}</strong>
+                    <span className="verify-test-tile-sub">
+                      {shortStatusLabel(item.status)} · Est. {item.template.turnaroundTime}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="verify-card one-page-sheet report-compact">
           <div className="print-letterhead">
@@ -104,25 +210,25 @@ export function VerifyLabPage() {
                 </p>
               </div>
             </div>
-            {qrDataUrl && request && (
+            {qrDataUrl && activeRequest && (
               <div className="print-qr-block">
                 <img
                   src={qrDataUrl}
-                  alt={`Verification QR for ${request.requestNumber}`}
+                  alt={`Verification QR for ${activeRequest.requestNumber}`}
                   width={74}
                   height={74}
                 />
-                <span className="mono-num">{request.requestNumber}</span>
+                <span className="mono-num">{activeRequest.requestNumber}</span>
                 <small className="print-qr-hint">Verify / Check Status</small>
               </div>
             )}
           </div>
 
-          {loading ? (
+          {loading && !activeRequest ? (
             <div className="verify-processing-note">
               <p>Checking Fast2Care laboratory records…</p>
             </div>
-          ) : !request ? (
+          ) : !activeRequest ? (
             <div className="verify-not-found">
               <Icon name="shieldCheck" />
               <h2>Result code not found</h2>
@@ -140,21 +246,21 @@ export function VerifyLabPage() {
             <>
               <div
                 className={
-                  request.status === 'completed'
+                  activeRequest.status === 'completed'
                     ? 'verify-status-banner verified'
                     : 'verify-status-banner pending'
                 }
               >
-                <Icon name={request.status === 'completed' ? 'shieldCheck' : 'clock'} />
+                <Icon name={activeRequest.status === 'completed' ? 'shieldCheck' : 'clock'} />
                 <div>
                   <strong>
-                    {request.status === 'completed'
+                    {activeRequest.status === 'completed'
                       ? 'Genuine Fast2Care Lab Report — Verified & Signed'
                       : `Live Test Status: ${STATUS_STEPS[currentStep]?.label ?? 'In Progress'}`}
                   </strong>
                   <span>
-                    Code <strong className="mono-num">{request.requestNumber}</strong> ·{' '}
-                    {request.template.name}
+                    Code <strong className="mono-num">{activeRequest.requestNumber}</strong> ·{' '}
+                    {activeRequest.template.name}
                   </span>
                 </div>
               </div>
@@ -176,25 +282,26 @@ export function VerifyLabPage() {
               <div className="print-patient-bar">
                 <div>
                   <span>Patient</span>
-                  <strong>{request.patient.fullName}</strong>
+                  <strong>{activeRequest.patient.fullName}</strong>
                 </div>
                 <div>
                   <span>MRN / Age / Sex</span>
                   <strong className="mono-num">
-                    {request.patient.mrn} · {request.patient.age ?? '—'}y · {request.patient.gender}
+                    {activeRequest.patient.mrn} · {activeRequest.patient.age ?? '—'}y ·{' '}
+                    {activeRequest.patient.gender}
                   </strong>
                 </div>
                 <div>
                   <span>Specimen</span>
-                  <strong>{request.template.specimen}</strong>
+                  <strong>{activeRequest.template.specimen}</strong>
                 </div>
                 <div>
                   <span>Authorized By</span>
-                  <strong>{request.completedBy || 'Pending MLS Sign-Off'}</strong>
+                  <strong>{activeRequest.completedBy || 'Pending MLS Sign-Off'}</strong>
                 </div>
               </div>
 
-              {request.status === 'completed' ? (
+              {activeRequest.status === 'completed' ? (
                 <>
                   <table className="print-table">
                     <thead>
@@ -207,8 +314,8 @@ export function VerifyLabPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {request.template.fields.map((field) => {
-                        const val = request.resultValues[field.key]
+                      {activeRequest.template.fields.map((field) => {
+                        const val = activeRequest.resultValues[field.key]
                         const evalFlag = evaluateFieldValue(val, field.referenceRange, {
                           low: field.criticalLow,
                           high: field.criticalHigh,
@@ -238,10 +345,10 @@ export function VerifyLabPage() {
                     </tbody>
                   </table>
 
-                  {request.interpretation && (
+                  {activeRequest.interpretation && (
                     <div className="print-notes-box">
                       <strong>Clinical Comment:</strong>
-                      <p>{request.interpretation}</p>
+                      <p>{activeRequest.interpretation}</p>
                     </div>
                   )}
                 </>
@@ -251,7 +358,7 @@ export function VerifyLabPage() {
                     Your sample is currently at stage{' '}
                     <strong>{STATUS_STEPS[currentStep]?.label}</strong> at our Rijiyar Zaki
                     laboratory (Estimated ready time:{' '}
-                    <strong className="mono-num">{request.template.turnaroundTime}</strong>).
+                    <strong className="mono-num">{activeRequest.template.turnaroundTime}</strong>).
                     Refresh this page later from home to view your signed report — no need to wait
                     at the clinic.
                   </p>

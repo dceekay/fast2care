@@ -4268,3 +4268,71 @@
   box-shadow: none;
   cursor: not-allowed;
 }
+
+
+/* Combined Multi-Test Verification Selector on VerifyLabPage */
+.verify-multi-panel {
+  margin-bottom: 18px;
+  padding: 20px;
+  border-radius: 20px;
+  background: #ffffff;
+  border: 1px solid rgba(30, 40, 109, 0.12);
+  box-shadow: 0 18px 40px -24px rgba(15, 22, 59, 0.14);
+}
+
+.verify-multi-head h2 {
+  margin: 4px 0 4px;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--brand-navy-deep);
+}
+
+.verify-multi-grid {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.verify-test-tile {
+  text-align: left;
+  padding: 13px 14px;
+  border-radius: 14px;
+  border: 1.5px solid rgba(30, 40, 109, 0.12);
+  background: #fafbfd;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  transition: transform 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+
+.verify-test-tile:hover {
+  transform: translateY(-1px);
+  border-color: var(--brand-navy);
+}
+
+.verify-test-tile.active {
+  background: #ecfdf5;
+  border-color: #058743;
+  box-shadow: 0 10px 22px -14px rgba(5, 135, 67, 0.45);
+}
+
+.verify-test-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.verify-test-tile strong {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--brand-navy-deep);
+}
+
+.verify-test-tile-sub {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
