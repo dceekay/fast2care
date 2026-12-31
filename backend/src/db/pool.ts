@@ -27,12 +27,12 @@ const SEED_STAFF: readonly {
   phone: string;
   role: StaffRole;
 }[] = [
-  { id: "usr-admin-01", username: "admin", fullName: "General Manager (Admin)", phone: "0802 224 9098", role: "admin" },
-  { id: "usr-reception-01", username: "reception", fullName: "Amina Sani (Reception)", phone: "0802 224 9098", role: "reception" },
-  { id: "usr-scientist-01", username: "scientist", fullName: "MLS Ibrahim Musa", phone: "0906 566 8826", role: "lab_scientist" },
-  { id: "usr-tech-01", username: "tech", fullName: "Zainab Abdullahi (Lab Tech)", phone: "0906 566 8826", role: "lab_technician" },
-  { id: "usr-pharmacy-01", username: "pharmacy", fullName: "Pharm. Fatima Bello", phone: "0906 566 8826", role: "pharmacist" },
-  { id: "usr-auditor-01", username: "auditor", fullName: "Mal. Kabir Danjuma (Auditor)", phone: "0802 224 9098", role: "auditor" },
+  { id: "usr-admin-01", username: "admin", fullName: "General Manager (Admin)", phone: "0904 547 8249", role: "admin" },
+  { id: "usr-reception-01", username: "reception", fullName: "Amina Sani (Reception)", phone: "0904 547 8249", role: "reception" },
+  { id: "usr-scientist-01", username: "scientist", fullName: "MLS Ibrahim Musa", phone: "0813 416 3228", role: "lab_scientist" },
+  { id: "usr-tech-01", username: "tech", fullName: "Zainab Abdullahi (Lab Tech)", phone: "0813 416 3228", role: "lab_technician" },
+  { id: "usr-pharmacy-01", username: "pharmacy", fullName: "Pharm. Fatima Bello", phone: "0813 416 3228", role: "pharmacist" },
+  { id: "usr-auditor-01", username: "auditor", fullName: "Mal. Kabir Danjuma (Auditor)", phone: "0904 547 8249", role: "auditor" },
 ];
 
 export async function initDatabase(pool: Pool): Promise<void> {
