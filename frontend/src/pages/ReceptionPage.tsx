@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { PrintDocumentModal } from '../components/portal/PrintDocumentModal'
 import {
   SweetConfirmModal,
@@ -7,11 +7,29 @@ import {
 import { Icon } from '../components/ui/Icon'
 import { useAuth } from '../context/useAuth'
 import { formatNaira } from '../data/labTests'
+import { SITE_INFO } from '../data/siteInfo'
 import { apiBridge } from '../services/apiBridge'
-import { limsStore } from '../services/limsStore'
+import { LIMS_DATA_UPDATED_EVENT, limsStore } from '../services/limsStore'
 import { sendAppNotification } from '../services/notifications'
 import { playOneShotChime } from '../services/soundAlert'
 import type { LabRequest, LabTemplate, PatientRecord, PaymentMethod } from '../types/lims'
+
+type ReceptionStageFilter = 'all' | 'pending' | 'sample_collected' | 'pending_approval' | 'completed'
+
+function buildPatientWhatsappUrl(req: LabRequest): string {
+  const digits = req.patient.phone.replace(/[^\d]/g, '')
+  const waTarget = digits.startsWith('0')
+    ? `234${digits.slice(1)}`
+    : digits.startsWith('234')
+      ? digits
+      : SITE_INFO.whatsappNumber
+  const verifyUrl = `${window.location.origin}/verify/lab/${encodeURIComponent(req.requestNumber)}`
+  const msg =
+    req.status === 'completed'
+      ? `Hello ${req.patient.fullName}, your Fast2Care result for ${req.template.name} (${req.requestNumber}) is READY! View & verify from home here: ${verifyUrl}`
+      : `Hello ${req.patient.fullName}, thank you for visiting Fast2Care Kano. Check your live status for ${req.template.name} (${req.requestNumber}) from home here: ${verifyUrl}`
+  return `https://wa.me/${waTarget}?text=${encodeURIComponent(msg)}`
+}
 
 const POPULAR_TEMPLATE_IDS: readonly string[] = [
   'fbc',
@@ -80,9 +98,96 @@ export function ReceptionPage() {
   const [discountNgn, setDiscountNgn] = useState('0')
   const [clinicalNotes, setClinicalNotes] = useState('')
 
-  const [printBatch, setPrintBatch] = useState<LabRequest[] | null>(null)
+  const [printModal, setPrintModal] = useState<{
+    mode: 'receipt' | 'report'
+    requests: LabRequest[]
+  } | null>(null)
+  const [showOrderForm, setShowOrderForm] = useState(true)
+  const [stageFilter, setStageFilter] = useState<ReceptionStageFilter>('all')
+  const [orderSearch, setOrderSearch] = useState('')
   const [confirmConfig, setConfirmConfig] = useState<SweetConfirmConfig | null>(null)
   const [toast, setToast] = useState<string | null>(null)
+  const orderFormRef = useRef<HTMLFormElement | null>(null)
+
+  // Live refresh when Lab updates sample collection or finalizes a result
+  useEffect(() => {
+    let cancelled = false
+    const syncRemote = async () => {
+      const remote = await apiBridge.fetchRemoteLabRequests()
+      if (cancelled || !remote?.requests) return
+      const local = limsStore.listRequests()
+      const merged = [...local]
+      for (const r of remote.requests) {
+        const idx = merged.findIndex((m) => m.id === r.id || m.requestNumber === r.requestNumber)
+        if (idx === -1) merged.unshift(r)
+        else merged[idx] = r
+      }
+      setRequests(merged)
+    }
+    void syncRemote()
+    const onUpdate = () => {
+      setRequests(limsStore.listRequests())
+      void syncRemote()
+    }
+    window.addEventListener(LIMS_DATA_UPDATED_EVENT, onUpdate)
+    window.addEventListener('f2c:sse-lab-event', onUpdate)
+    return () => {
+      cancelled = true
+      window.removeEventListener(LIMS_DATA_UPDATED_EVENT, onUpdate)
+      window.removeEventListener('f2c:sse-lab-event', onUpdate)
+    }
+  }, [])
+
+  const stageCounts = useMemo(() => {
+    let pending = 0
+    let collected = 0
+    let approval = 0
+    let completed = 0
+    for (const r of requests) {
+      if (r.status === 'pending') pending += 1
+      else if (r.status === 'sample_collected' || r.status === 'in_progress') collected += 1
+      else if (r.status === 'pending_approval') approval += 1
+      else if (r.status === 'completed') completed += 1
+    }
+    return { all: requests.length, pending, collected, approval, completed }
+  }, [requests])
+
+  const filteredOrders = useMemo(() => {
+    const q = orderSearch.trim().toLowerCase()
+    return requests.filter((req) => {
+      if (stageFilter === 'pending' && req.status !== 'pending') return false
+      if (
+        stageFilter === 'sample_collected' &&
+        req.status !== 'sample_collected' &&
+        req.status !== 'in_progress'
+      ) {
+        return false
+      }
+      if (stageFilter === 'pending_approval' && req.status !== 'pending_approval') return false
+      if (stageFilter === 'completed' && req.status !== 'completed') return false
+      if (!q) return true
+      return (
+        req.patient.fullName.toLowerCase().includes(q) ||
+        req.patient.phone.toLowerCase().includes(q) ||
+        req.requestNumber.toLowerCase().includes(q) ||
+        req.template.name.toLowerCase().includes(q)
+      )
+    })
+  }, [requests, stageFilter, orderSearch])
+
+  const handleStartNewTest = () => {
+    setShowOrderForm(true)
+    setSelectedPatientId('')
+    setFullName('')
+    setPhone('')
+    setAge('')
+    setSelectedTplIds([])
+    setDiscountNgn('0')
+    setClinicalNotes('')
+    window.setTimeout(() => {
+      orderFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 60)
+  }
 
   const templateCategories = useMemo(() => {
     const cats = Array.from(new Set(templates.map((t) => t.category)))
@@ -166,7 +271,7 @@ export function ReceptionPage() {
     setFullName('')
     setPhone('')
     setAge('')
-    setPrintBatch(created)
+    setPrintModal({ mode: 'receipt', requests: created })
     void apiBridge.pushLabOrdersToMySql(patient, created)
     playOneShotChime('success')
     void sendAppNotification({
@@ -203,14 +308,32 @@ export function ReceptionPage() {
 
   return (
     <div className="portal-page">
-      <div className="portal-page-header">
+      <div className="portal-page-header studio-header-row">
         <div>
           <p className="portal-kicker">RECEPTION DESK · FAST 2-STEP CHECK-IN</p>
-          <h1>Register Patient &amp; Print QR Receipt</h1>
+          <h1>Reception Orders &amp; QR Receipts</h1>
           <p className="portal-sub">
-            Simple front-desk flow: register the patient, tick tests using live Admin prices, apply
-            any eligible customer discount, and hand over their home-result QR slip.
+            Take new single or batch lab/radiology orders, track live stages, print 1-page QR
+            results or receipts, and share directly on WhatsApp.
           </p>
+        </div>
+
+        <div className="studio-top-actions">
+          <button
+            type="button"
+            className="btn-create-order"
+            onClick={handleStartNewTest}
+          >
+            <Icon name="plus" />
+            <span>Take New Test / Batch</span>
+          </button>
+          <button
+            type="button"
+            className="btn-portal-ghost"
+            onClick={() => setShowOrderForm((prev) => !prev)}
+          >
+            {showOrderForm ? 'Hide Order Form' : 'Show Order Form'}
+          </button>
         </div>
       </div>
 
@@ -221,7 +344,8 @@ export function ReceptionPage() {
         </div>
       )}
 
-      <form className="reception-grid" onSubmit={handleCreateOrder}>
+      {showOrderForm && (
+        <form ref={orderFormRef} className="reception-grid" onSubmit={handleCreateOrder}>
         {/* Left: Step 1 Patient Details */}
         <div className="portal-card">
           <h2>1. Patient Information</h2>
@@ -445,51 +569,116 @@ export function ReceptionPage() {
           </div>
         </div>
       </form>
+      )}
 
-      {/* Recent Reception Orders Queue */}
+      {/* Reception Orders Queue with Stage Filters, Direct 1-Page Result Print, Receipt & WhatsApp */}
       <div className="portal-card" style={{ marginTop: 20 }}>
-        <h2>Recent Orders ({requests.length})</h2>
-        <div className="queue-list">
-          {requests.slice(0, 12).map((req) => (
-            <div key={req.id} className="queue-row">
-              <div>
-                <div className="queue-top-tags">
-                  <span className="mono-num studio-code">{req.requestNumber}</span>
-                  <span className={`req-status-pill st-${req.status}`}>
-                    {req.status.replace(/_/g, ' ')}
-                  </span>
-                </div>
-                <strong>
-                  {req.patient.fullName} — {req.template.name}
-                </strong>
-                <span className="queue-sub">
-                  {req.patient.phone} · Paid{' '}
-                  <strong className="mono-num">
-                    {formatNaira(Math.max(0, req.template.priceNgn - (req.discountNgn || 0)))}
-                  </strong>
-                  {req.discountNgn > 0 && ` (incl. ${formatNaira(req.discountNgn)} discount)`}
-                </span>
-              </div>
+        <div className="studio-header-row" style={{ marginBottom: 14 }}>
+          <div>
+            <h2 style={{ margin: 0 }}>Test &amp; Scan Orders ({filteredOrders.length})</h2>
+            <span className="portal-sub">
+              Filter by stage — print completed 1-page QR reports, reprint receipts, or send on
+              WhatsApp.
+            </span>
+          </div>
+          <div className="studio-search-box" style={{ minWidth: 240 }}>
+            <Icon name="search" />
+            <input
+              type="search"
+              placeholder="Search patient, phone, code, or test…"
+              value={orderSearch}
+              onChange={(e) => setOrderSearch(e.target.value)}
+            />
+          </div>
+        </div>
 
-              <div className="studio-card-actions">
-                <button
-                  type="button"
-                  className="btn-portal-ghost"
-                  onClick={() => setPrintBatch([req])}
-                >
-                  QR Receipt
-                </button>
-              </div>
-            </div>
+        <div className="studio-cat-pills" style={{ marginBottom: 14 }}>
+          {(
+            [
+              ['all', `All (${stageCounts.all})`],
+              ['pending', `Pending (${stageCounts.pending})`],
+              ['sample_collected', `Sample Collected (${stageCounts.collected})`],
+              ['pending_approval', `Awaiting MLS (${stageCounts.approval})`],
+              ['completed', `Completed (${stageCounts.completed})`],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className={stageFilter === key ? 'studio-cat-pill active' : 'studio-cat-pill'}
+              onClick={() => setStageFilter(key)}
+            >
+              {label}
+            </button>
           ))}
         </div>
+
+        {filteredOrders.length === 0 ? (
+          <p className="portal-sub">No orders match this stage right now.</p>
+        ) : (
+          <div className="queue-list">
+            {filteredOrders.slice(0, 40).map((req) => (
+              <div key={req.id} className="queue-row">
+                <div>
+                  <div className="queue-top-tags">
+                    <span className="mono-num studio-code">{req.requestNumber}</span>
+                    <span className={`req-status-pill st-${req.status}`}>
+                      {req.status.replace(/_/g, ' ')}
+                    </span>
+                  </div>
+                  <strong>
+                    {req.patient.fullName} — {req.template.name}
+                  </strong>
+                  <span className="queue-sub">
+                    {req.patient.phone || 'No phone'} · Paid{' '}
+                    <strong className="mono-num">
+                      {formatNaira(Math.max(0, req.template.priceNgn - (req.discountNgn || 0)))}
+                    </strong>
+                    {req.discountNgn > 0 && ` (incl. ${formatNaira(req.discountNgn)} discount)`}
+                  </span>
+                </div>
+
+                <div className="studio-card-actions" style={{ flexWrap: 'wrap' }}>
+                  {req.status === 'completed' && (
+                    <button
+                      type="button"
+                      className="btn-create-order"
+                      style={{ minHeight: 36, padding: '0 13px', fontSize: 12.5 }}
+                      onClick={() => setPrintModal({ mode: 'report', requests: [req] })}
+                    >
+                      <Icon name="qr" />
+                      <span>Print 1-Page Result</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-portal-ghost"
+                    onClick={() => setPrintModal({ mode: 'receipt', requests: [req] })}
+                  >
+                    Print Receipt
+                  </button>
+                  <a
+                    href={buildPatientWhatsappUrl(req)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-portal-ghost accent"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    <Icon name="whatsapp" />
+                    <span>WhatsApp</span>
+                  </a>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
-      {printBatch && (
+      {printModal && (
         <PrintDocumentModal
-          mode="receipt"
-          requests={printBatch}
-          onClose={() => setPrintBatch(null)}
+          mode={printModal.mode}
+          requests={printModal.requests}
+          onClose={() => setPrintModal(null)}
         />
       )}
 
