@@ -519,12 +519,7 @@ export function PharmacyPage() {
       if (navigator.onLine && apiBridge.getToken()) {
         void apiBridge.syncPharmacyToMySql().catch(() => {})
       }
-      showToast(
-        'ok',
-        navigator.onLine
-          ? `Sale ${sale.receiptNo} done & auto-syncing to server.`
-          : `Sale ${sale.receiptNo} saved offline — will auto-sync when online.`,
-      )
+      showToast('ok', `Sale ${sale.receiptNo} completed.`)
     } catch (err) {
       setConfirmConfig(null)
       showToast('err', err instanceof Error ? err.message : 'Could not complete sale.')
@@ -727,20 +722,17 @@ export function PharmacyPage() {
             <span className={isOnline ? 'rx-conn-badge online' : 'rx-conn-badge offline'}>
               <span className="rx-pulse-dot" />
               {isOnline ? <Wifi size={14} /> : <WifiOff size={14} />}
-              <span>{isOnline ? 'Online · Auto-Sync Active' : 'Offline · Saving on Device'}</span>
+              <span>{isOnline ? 'Online' : 'Offline'}</span>
             </span>
 
-            <span className="rx-sync-chip mono-num">
-              {pendingSync === 0
-                ? 'All Records Synced'
-                : `${pendingSync} Waiting to Auto-Sync`}
-            </span>
+            {pendingSync > 0 && (
+              <span className="rx-sync-chip mono-num">{pendingSync} Pending Sync</span>
+            )}
           </div>
 
           <h1>Fast2Care Pharmacy Counter</h1>
           <p>
-            Simple, fast counter system for cashiers &amp; pharmacists. Works smoothly with or
-            without internet — everything syncs automatically once back online.
+            Fast, simple counter for dispensing medicines, managing stock, and printing receipts.
           </p>
         </div>
 
@@ -1292,7 +1284,7 @@ export function PharmacyPage() {
           <div className="studio-modal">
             <div className="studio-modal-head">
               <div>
-                <span className="portal-kicker">ADD NEW STOCK · WORKS OFFLINE</span>
+                <span className="portal-kicker">PHARMACY INVENTORY</span>
                 <h2>Add or Scan Medicine</h2>
               </div>
               <button type="button" className="btn-portal-ghost" onClick={closeAddModal}>

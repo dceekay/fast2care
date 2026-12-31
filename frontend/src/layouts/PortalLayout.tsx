@@ -383,11 +383,8 @@ export function PortalLayout({ children }: { children: ReactNode }) {
               )}
               <span>
                 {syncing
-                  ? 'Syncing to Server…'
-                  : syncBadge ??
-                    (isOnline
-                      ? 'Online · Auto-Sync On'
-                      : 'Offline · Saving on Device')}
+                  ? 'Syncing…'
+                  : syncBadge ?? (isOnline ? 'Online' : 'Offline')}
               </span>
             </span>
 

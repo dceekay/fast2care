@@ -383,8 +383,8 @@ export function AdminDashboardPage() {
       <div className="dash-quick-grid" style={{ marginBottom: 22 }}>
         <Link to="/portal/pharmacy" className="dash-quick-card">
           <Icon name="pill" />
-          <strong>Offline Pharmacy POS</strong>
-          <span>35+ Nigerian medicines, photo &amp; barcode product intake</span>
+          <strong>Pharmacy Counter</strong>
+          <span>Dispense medicines, track shelves &amp; print receipts</span>
         </Link>
         <Link to="/portal/audit" className="dash-quick-card">
           <Icon name="shieldCheck" />
