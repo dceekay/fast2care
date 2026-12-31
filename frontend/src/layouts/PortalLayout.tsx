@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Bell, BellRing, Moon, RefreshCw, Sun, Volume2, VolumeX, Wifi, WifiOff } from 'lucide-react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import fast2careLogo from '../assets/fast2care-logo.png'
@@ -100,6 +100,7 @@ export function PortalLayout({ children }: { children: ReactNode }) {
     requestNumber?: string
   } | null>(null)
   const syncingRef = useRef(false)
+  const toastTimerRef = useRef<number | null>(null)
 
   const markNotifRead = useCallback((id: string) => {
     setReadIds((prev) => {
@@ -156,13 +157,19 @@ export function PortalLayout({ children }: { children: ReactNode }) {
         actor: entry.actorName,
         category: entry.category,
       })
-      window.setTimeout(() => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current)
+      }
+      toastTimerRef.current = window.setTimeout(() => {
         setLiveToast((curr) => (curr?.id === entry.id ? null : curr))
       }, 4500)
     }
 
     window.addEventListener(NEW_NOTIFICATION_EVENT, onNewAction)
-    return () => window.removeEventListener(NEW_NOTIFICATION_EVENT, onNewAction)
+    return () => {
+      window.removeEventListener(NEW_NOTIFICATION_EVENT, onNewAction)
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current)
+    }
   }, [])
 
   const isLabOrAdmin =
@@ -456,7 +463,10 @@ export function PortalLayout({ children }: { children: ReactNode }) {
     }
 
     void pollAlerts()
-    const timer = window.setInterval(() => void pollAlerts(), 15_000)
+    // Efficient 60s fallback poll (pauses when tab is hidden since SSE delivers real-time events)
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void pollAlerts()
+    }, 60_000)
     return () => {
       cancelled = true
       window.clearInterval(timer)
@@ -483,34 +493,46 @@ export function PortalLayout({ children }: { children: ReactNode }) {
     if (marked) setAdminAlerts((alerts) => alerts.filter((alert) => alert.id !== id))
   }
 
-  const unifiedNotifications = [
-    ...adminAlerts.map((a) => ({
-      id: a.id,
-      category: a.type === 'high_sale' ? 'pharmacy' : 'inventory',
-      title: a.title,
-      body: a.body,
-      actor: 'Server Alert',
-      createdAt: a.createdAt,
-      isServerAlert: true,
-      unread: !readIds.includes(a.id),
-    })),
-    ...activityFeed.map((a) => ({
-      id: a.id,
-      category: a.category,
-      title: a.action,
-      body: a.summary,
-      actor: a.actorName,
-      createdAt: a.createdAt,
-      isServerAlert: false,
-      unread: !readIds.includes(a.id),
-    })),
-  ]
+  const readIdSet = useMemo(() => new Set(readIds), [readIds])
 
-  const unreadCount = unifiedNotifications.filter((n) => n.unread).length
-  const visibleNotifications =
-    notifFilter === 'unread'
-      ? unifiedNotifications.filter((n) => n.unread)
-      : unifiedNotifications
+  const unifiedNotifications = useMemo(
+    () => [
+      ...adminAlerts.map((a) => ({
+        id: a.id,
+        category: a.type === 'high_sale' ? 'pharmacy' : 'inventory',
+        title: a.title,
+        body: a.body,
+        actor: 'Server Alert',
+        createdAt: a.createdAt,
+        isServerAlert: true,
+        unread: !readIdSet.has(a.id),
+      })),
+      ...activityFeed.map((a) => ({
+        id: a.id,
+        category: a.category,
+        title: a.action,
+        body: a.summary,
+        actor: a.actorName,
+        createdAt: a.createdAt,
+        isServerAlert: false,
+        unread: !readIdSet.has(a.id),
+      })),
+    ],
+    [adminAlerts, activityFeed, readIdSet],
+  )
+
+  const unreadCount = useMemo(
+    () => unifiedNotifications.reduce((acc, n) => acc + (n.unread ? 1 : 0), 0),
+    [unifiedNotifications],
+  )
+
+  const visibleNotifications = useMemo(
+    () =>
+      notifFilter === 'unread'
+        ? unifiedNotifications.filter((n) => n.unread)
+        : unifiedNotifications,
+    [unifiedNotifications, notifFilter],
+  )
 
   return (
     <div className={`portal-shell${darkMode ? ' theme-dark' : ''}${themeGlow ? ' theme-glow' : ''}`}>

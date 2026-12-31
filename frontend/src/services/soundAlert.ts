@@ -1,156 +1,130 @@
 /**
- * Loud, unmistakable 2-way Web Audio clinical sound alert engine for Fast2Care.
- * - Direction 1 (Reception -> Lab/Radiology & Admin): Loud continuous clinical alarm until sample is collected.
- * - Direction 2 (Lab/Radiology -> Reception & Admin): Loud double-burst chime when test results are finalized.
- * Works 100% offline & online on Windows, Mac, Android, and iOS.
+ * High-efficiency Web Audio 2-way clinical sound engine for Fast2Care.
+ * - Uses ONE shared master DynamicsCompressorNode bus (zero per-beep node leaks).
+ * - Cleans up every oscillator on `onended` for 12-hour shift stability.
+ * - Debounces rapid one-shot chimes (350ms cooldown) so batch events never overlap.
  */
 
 let audioCtx: AudioContext | null = null
+let masterBus: DynamicsCompressorNode | null = null
 let alarmTimer: number | null = null
 let alarmActive = false
 let alarmMuted = false
+let lastChimeMs = 0
 
-function ensureContext(): AudioContext | null {
+function ensureAudioBus(): { ctx: AudioContext; bus: DynamicsCompressorNode } | null {
   if (typeof window === 'undefined') return null
   const Ctor =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
   if (!Ctor) return null
+
   if (!audioCtx) {
     audioCtx = new Ctor()
+    masterBus = audioCtx.createDynamicsCompressor()
+    masterBus.threshold.setValueAtTime(-12, audioCtx.currentTime)
+    masterBus.knee.setValueAtTime(10, audioCtx.currentTime)
+    masterBus.ratio.setValueAtTime(12, audioCtx.currentTime)
+    masterBus.attack.setValueAtTime(0.002, audioCtx.currentTime)
+    masterBus.release.setValueAtTime(0.08, audioCtx.currentTime)
+    masterBus.connect(audioCtx.destination)
   }
+
   if (audioCtx.state === 'suspended') {
     void audioCtx.resume().catch(() => {})
   }
-  return audioCtx
+
+  return masterBus ? { ctx: audioCtx, bus: masterBus } : null
 }
 
 export function unlockAudioContext(): void {
-  ensureContext()
+  ensureAudioBus()
 }
 
-function playHarmonicTone(
+function playToneNode(
   freq: number,
   startOffsetSec: number,
   durationSec: number,
-  gainPeak = 0.52,
-  wave: OscillatorType = 'triangle',
+  gainPeak: number,
+  wave: OscillatorType,
+  harmonicRatio = 2,
+  harmonicMix = 0.35,
 ) {
-  const ctx = ensureContext()
-  if (!ctx) return
+  const audio = ensureAudioBus()
+  if (!audio) return
   try {
+    const { ctx, bus } = audio
     const now = ctx.currentTime + startOffsetSec
 
-    // Primary oscillator (triangle cuts clearly through room noise)
     const osc1 = ctx.createOscillator()
     const osc2 = ctx.createOscillator()
+    const overtoneGain = ctx.createGain()
     const gain = ctx.createGain()
 
     osc1.type = wave
     osc1.frequency.setValueAtTime(freq, now)
-    osc2.type = 'sine'
-    osc2.frequency.setValueAtTime(freq * 2, now) // crisp octave overtone
+    osc2.type = wave === 'square' ? 'sawtooth' : 'sine'
+    osc2.frequency.setValueAtTime(freq * harmonicRatio, now)
 
-    const overtoneGain = ctx.createGain()
-    overtoneGain.gain.setValueAtTime(0.35, now)
+    overtoneGain.gain.setValueAtTime(harmonicMix, now)
 
-    gain.gain.setValueAtTime(0.0001, now)
-    gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.02)
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec)
+    gain.gain.setValueAtTime(0.001, now)
+    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.012)
+    gain.gain.setValueAtTime(gainPeak, now + Math.max(0.02, durationSec - 0.025))
+    gain.gain.exponentialRampToValueAtTime(0.001, now + durationSec)
 
     osc1.connect(gain)
     osc2.connect(overtoneGain)
     overtoneGain.connect(gain)
-    gain.connect(ctx.destination)
+    gain.connect(bus)
+
+    osc1.onended = () => {
+      osc1.disconnect()
+      osc2.disconnect()
+      overtoneGain.disconnect()
+      gain.disconnect()
+    }
 
     osc1.start(now)
     osc2.start(now)
-    osc1.stop(now + durationSec + 0.03)
-    osc2.stop(now + durationSec + 0.03)
+    osc1.stop(now + durationSec + 0.02)
+    osc2.stop(now + durationSec + 0.02)
   } catch {
-    // Ignore autoplay restrictions until user interacts
-  }
-}
-
-function playPiercingBeep(
-  freq: number,
-  startOffsetSec: number,
-  durationSec: number,
-  gainPeak = 0.92,
-) {
-  const ctx = ensureContext()
-  if (!ctx) return
-  try {
-    const now = ctx.currentTime + startOffsetSec
-
-    // DynamicsCompressor maximizes loudness cleanly without harsh digital clipping
-    const compressor = ctx.createDynamicsCompressor()
-    compressor.threshold.setValueAtTime(-12, now)
-    compressor.knee.setValueAtTime(10, now)
-    compressor.ratio.setValueAtTime(12, now)
-    compressor.attack.setValueAtTime(0.002, now)
-    compressor.release.setValueAtTime(0.08, now)
-
-    const oscSquare = ctx.createOscillator()
-    const oscSaw = ctx.createOscillator()
-    const gain = ctx.createGain()
-
-    oscSquare.type = 'square'
-    oscSquare.frequency.setValueAtTime(freq, now)
-
-    oscSaw.type = 'sawtooth'
-    oscSaw.frequency.setValueAtTime(freq * 1.5, now) // piercing fifth harmonic
-
-    const sawGain = ctx.createGain()
-    sawGain.gain.setValueAtTime(0.45, now)
-
-    gain.gain.setValueAtTime(0.001, now)
-    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.01)
-    gain.gain.setValueAtTime(gainPeak, now + Math.max(0.02, durationSec - 0.02))
-    gain.gain.exponentialRampToValueAtTime(0.001, now + durationSec)
-
-    oscSquare.connect(gain)
-    oscSaw.connect(sawGain)
-    sawGain.connect(gain)
-    gain.connect(compressor)
-    compressor.connect(ctx.destination)
-
-    oscSquare.start(now)
-    oscSaw.start(now)
-    oscSquare.stop(now + durationSec + 0.02)
-    oscSaw.stop(now + durationSec + 0.02)
-  } catch {
-    // Ignore autoplay restrictions until user interacts
+    // Ignore autoplay blocks until user interacts
   }
 }
 
 export function playLabUrgentAlarmBurst(): void {
   if (alarmMuted) return
-  // Loud, piercing, hard-to-ignore 5-beep ER/pager siren (cuts straight through lab equipment noise)
-  playPiercingBeep(1396.91, 0.0, 0.16, 0.94)
-  playPiercingBeep(1975.53, 0.18, 0.16, 0.94)
-  playPiercingBeep(1396.91, 0.36, 0.16, 0.94)
-  playPiercingBeep(1975.53, 0.54, 0.16, 0.94)
-  playPiercingBeep(2217.46, 0.72, 0.28, 0.96)
+  // Loud, piercing, hard-to-ignore 5-beep ER/pager siren for Lab & Radiology
+  playToneNode(1396.91, 0.0, 0.16, 0.92, 'square', 1.5, 0.45)
+  playToneNode(1975.53, 0.18, 0.16, 0.92, 'square', 1.5, 0.45)
+  playToneNode(1396.91, 0.36, 0.16, 0.92, 'square', 1.5, 0.45)
+  playToneNode(1975.53, 0.54, 0.16, 0.92, 'square', 1.5, 0.45)
+  playToneNode(2217.46, 0.72, 0.28, 0.95, 'square', 1.5, 0.45)
 }
 
 export function playOneShotChime(kind: 'ready' | 'alert' | 'success'): void {
+  if (alarmMuted) return
+  const nowMs = Date.now()
+  if (kind !== 'ready' && nowMs - lastChimeMs < 350) return
+  lastChimeMs = nowMs
+
   if (kind === 'ready') {
-    // Loud, unmistakable 2-burst rising clinical chime for Reception & Admin when a test is ready!
-    // Burst 1
-    playHarmonicTone(659.25, 0, 0.22, 0.54, 'triangle')
-    playHarmonicTone(880, 0.16, 0.22, 0.54, 'triangle')
-    playHarmonicTone(1318.5, 0.32, 0.42, 0.58, 'triangle')
-    // Burst 2 (1.0s later so it's impossible to miss across a busy desk)
-    playHarmonicTone(659.25, 1.0, 0.22, 0.54, 'triangle')
-    playHarmonicTone(880, 1.16, 0.22, 0.54, 'triangle')
-    playHarmonicTone(1318.5, 1.32, 0.5, 0.58, 'triangle')
+    // Loud 2-burst rising chime for Reception & Admin when a test result is finalized
+    playToneNode(659.25, 0, 0.2, 0.55, 'triangle', 2, 0.35)
+    playToneNode(880, 0.16, 0.2, 0.55, 'triangle', 2, 0.35)
+    playToneNode(1318.5, 0.32, 0.4, 0.58, 'triangle', 2, 0.35)
+
+    playToneNode(659.25, 0.95, 0.2, 0.55, 'triangle', 2, 0.35)
+    playToneNode(880, 1.11, 0.2, 0.55, 'triangle', 2, 0.35)
+    playToneNode(1318.5, 1.27, 0.46, 0.58, 'triangle', 2, 0.35)
   } else if (kind === 'alert') {
-    playHarmonicTone(784, 0, 0.22, 0.48, 'triangle')
-    playHarmonicTone(1046.5, 0.2, 0.34, 0.5, 'triangle')
+    playToneNode(784, 0, 0.2, 0.48, 'triangle', 2, 0.32)
+    playToneNode(1046.5, 0.18, 0.32, 0.5, 'triangle', 2, 0.32)
   } else {
-    playHarmonicTone(659.25, 0, 0.16, 0.32, 'sine')
-    playHarmonicTone(880, 0.14, 0.24, 0.34, 'sine')
+    playToneNode(659.25, 0, 0.14, 0.32, 'sine', 2, 0.25)
+    playToneNode(880, 0.12, 0.22, 0.34, 'sine', 2, 0.25)
   }
 }
 
