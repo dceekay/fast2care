@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Bell, BellRing, Moon, RefreshCw, Sun, Wifi, WifiOff } from 'lucide-react'
+import { Bell, BellRing, Moon, RefreshCw, Sun, Volume2, VolumeX, Wifi, WifiOff } from 'lucide-react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import fast2careLogo from '../assets/fast2care-logo.png'
 import { Icon, type IconName } from '../components/ui/Icon'
@@ -12,8 +12,16 @@ import {
   type NotificationSupportState,
 } from '../services/notifications'
 import { pharmacyDb } from '../services/pharmacyDb'
-import { limsStore } from '../services/limsStore'
+import { LIMS_DATA_UPDATED_EVENT, limsStore } from '../services/limsStore'
 import { getCurrentPharmacyShift, touchPharmacyShift } from '../services/pharmacyShift'
+import {
+  isLabAlarmMuted,
+  playOneShotChime,
+  setLabAlarmMuted,
+  startContinuousLabAlarm,
+  stopContinuousLabAlarm,
+  unlockAudioContext,
+} from '../services/soundAlert'
 import { ROLE_LABELS, type PermissionKey } from '../types/lims'
 
 type PortalNavItem = {
@@ -61,7 +69,110 @@ export function PortalLayout({ children }: { children: ReactNode }) {
   const [showSignOutOptions, setShowSignOutOptions] = useState(false)
   const [adminAlerts, setAdminAlerts] = useState<AdminNotification[]>([])
   const [showAdminAlerts, setShowAdminAlerts] = useState(false)
+  const [pendingLabCount, setPendingLabCount] = useState<number>(
+    () => limsStore.listRequests().filter((r) => r.status === 'pending').length,
+  )
+  const [alarmMuted, setAlarmMuted] = useState<boolean>(() => isLabAlarmMuted())
   const syncingRef = useRef(false)
+
+  const isLabOrAdmin =
+    user?.role === 'lab_scientist' || user?.role === 'lab_technician' || user?.role === 'admin'
+
+  // Unlock Web Audio on first tap/click anywhere in the portal
+  useEffect(() => {
+    const unlock = () => unlockAudioContext()
+    window.addEventListener('pointerdown', unlock, { once: true })
+    window.addEventListener('keydown', unlock, { once: true })
+    return () => {
+      window.removeEventListener('pointerdown', unlock)
+      window.removeEventListener('keydown', unlock)
+    }
+  }, [])
+
+  // Keep continuous lab alarm ringing for Lab/Radiology until every pending sample is collected
+  useEffect(() => {
+    const syncLocalPending = () => {
+      const localPending = limsStore.listRequests().filter((r) => r.status === 'pending').length
+      setPendingLabCount((prev) => Math.max(localPending, prev === 0 ? 0 : localPending))
+    }
+    window.addEventListener(LIMS_DATA_UPDATED_EVENT, syncLocalPending)
+    return () => window.removeEventListener(LIMS_DATA_UPDATED_EVENT, syncLocalPending)
+  }, [])
+
+  useEffect(() => {
+    if (isLabOrAdmin && pendingLabCount > 0 && !alarmMuted) {
+      startContinuousLabAlarm()
+    } else {
+      stopContinuousLabAlarm()
+    }
+    return () => {
+      stopContinuousLabAlarm()
+    }
+  }, [isLabOrAdmin, pendingLabCount, alarmMuted])
+
+  // Real-time Server-Sent Events (SSE) subscription for live Reception <-> Lab <-> Admin alerts
+  useEffect(() => {
+    if (!user || !isOnline) return
+    const streamUrl = apiBridge.getEventsStreamUrl()
+    if (!streamUrl || typeof EventSource === 'undefined') return
+
+    const es = new EventSource(streamUrl)
+    es.onmessage = (msg) => {
+      try {
+        const evt = JSON.parse(msg.data) as {
+          type?: string
+          title?: string
+          body?: string
+          url?: string
+          pendingLabCount?: number
+        }
+        if (typeof evt.pendingLabCount === 'number') {
+          setPendingLabCount(evt.pendingLabCount)
+        }
+        if (evt.type === 'lab.request.created') {
+          window.dispatchEvent(new Event('f2c:sse-lab-event'))
+          void sendAppNotification({
+            title: evt.title || 'New Test Request Waiting',
+            body: evt.body || 'A patient has been sent from Reception. Collect sample to stop alarm.',
+            tag: `sse-req-${Date.now()}`,
+            url: evt.url || '/portal/laboratory',
+          })
+        } else if (evt.type === 'lab.sample.collected') {
+          window.dispatchEvent(new Event('f2c:sse-lab-event'))
+          if (evt.pendingLabCount === 0) stopContinuousLabAlarm()
+          void sendAppNotification({
+            title: evt.title || 'Sample Collected',
+            body: evt.body || 'Sample has been collected by the lab.',
+            tag: `sse-collect-${Date.now()}`,
+            url: evt.url || '/portal/laboratory',
+          })
+        } else if (evt.type === 'lab.pending_approval') {
+          window.dispatchEvent(new Event('f2c:sse-lab-event'))
+          playOneShotChime('alert')
+          void sendAppNotification({
+            title: evt.title || 'Awaiting MLS Sign-Off',
+            body: evt.body || 'A lab result is ready for scientist approval.',
+            tag: `sse-mls-${Date.now()}`,
+            url: evt.url || '/portal/laboratory',
+          })
+        } else if (evt.type === 'lab.report.ready') {
+          window.dispatchEvent(new Event('f2c:sse-lab-event'))
+          playOneShotChime('ready')
+          void sendAppNotification({
+            title: evt.title || 'Test Result Ready',
+            body: evt.body || 'A signed lab/radiology report is ready for the patient.',
+            tag: `sse-ready-${Date.now()}`,
+            url: evt.url || '/portal/reception',
+          })
+        }
+      } catch {
+        // Ignore non-JSON heartbeat
+      }
+    }
+    return () => {
+      es.close()
+    }
+  }, [user, isOnline])
 
   const toggleDarkMode = () => {
     setThemeGlow(true)
@@ -446,6 +557,38 @@ export function PortalLayout({ children }: { children: ReactNode }) {
             <span className="portal-role-pill">{ROLE_LABELS[user.role]}</span>
           </div>
         </header>
+
+        {isLabOrAdmin && pendingLabCount > 0 && (
+          <div className="lab-alarm-banner" role="alert">
+            <div className="lab-alarm-left">
+              <BellRing size={19} className="lab-alarm-bell" />
+              <div>
+                <strong>
+                  {pendingLabCount} New Test Request{pendingLabCount === 1 ? '' : 's'} Waiting for
+                  Sample Collection
+                </strong>
+                <span>Alarm continues until sample is marked collected in Laboratory.</span>
+              </div>
+            </div>
+            <div className="lab-alarm-actions">
+              <button
+                type="button"
+                className="btn-portal-ghost"
+                onClick={() => {
+                  const next = !alarmMuted
+                  setAlarmMuted(next)
+                  setLabAlarmMuted(next)
+                }}
+              >
+                {alarmMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                <span>{alarmMuted ? 'Unmute Alarm' : 'Mute Alarm'}</span>
+              </button>
+              <Link to="/portal/laboratory" className="btn-create-order" style={{ minHeight: 38, fontSize: 13 }}>
+                Open Lab Queue
+              </Link>
+            </div>
+          </div>
+        )}
 
         <main className="portal-content">{children}</main>
       </div>

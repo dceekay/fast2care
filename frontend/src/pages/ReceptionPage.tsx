@@ -7,7 +7,10 @@ import {
 import { Icon } from '../components/ui/Icon'
 import { useAuth } from '../context/useAuth'
 import { formatNaira } from '../data/labTests'
+import { apiBridge } from '../services/apiBridge'
 import { limsStore } from '../services/limsStore'
+import { sendAppNotification } from '../services/notifications'
+import { playOneShotChime } from '../services/soundAlert'
 import type { LabRequest, LabTemplate, PatientRecord, PaymentMethod } from '../types/lims'
 
 const POPULAR_TEMPLATE_IDS: readonly string[] = [
@@ -164,7 +167,15 @@ export function ReceptionPage() {
     setPhone('')
     setAge('')
     setPrintBatch(created)
-    setToast(`Created ${created.length} lab order(s) for ${patient.fullName}.`)
+    void apiBridge.pushLabOrdersToMySql(patient, created)
+    playOneShotChime('success')
+    void sendAppNotification({
+      title: `Test Request Sent to Lab — ${patient.fullName}`,
+      body: `${created.length} test(s) sent: ${created.map((c) => c.template.name).join(', ')}.`,
+      tag: `lab-order-${created[0]?.id ?? Date.now()}`,
+      url: '/portal/laboratory',
+    })
+    setToast(`Created ${created.length} lab order(s) for ${patient.fullName} & alerted Lab.`)
     window.setTimeout(() => setToast(null), 3500)
   }
 

@@ -1,3 +1,4 @@
+import type { LabRequest, PatientRecord } from '../types/lims'
 import { limsStore } from './limsStore'
 import { pharmacyDb } from './pharmacyDb'
 import {
@@ -212,6 +213,92 @@ export const apiBridge = {
     }
     limsStore.markActivityLogsSynced(logs.map((log) => log.id))
     return (await res.json()) as { syncedLogs: number; syncedVerdicts: number }
+  },
+
+  getEventsStreamUrl(): string | null {
+    const token = this.getToken()
+    if (!token) return null
+    return `${API_BASE}/api/events/stream?token=${encodeURIComponent(token)}`
+  },
+
+  async fetchRemoteLabRequests(): Promise<{ requests: LabRequest[]; pendingLabCount: number } | null> {
+    const token = this.getToken()
+    if (!token) return null
+    try {
+      const res = await fetch(`${API_BASE}/api/lab/requests`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      if (!res.ok) return null
+      return (await res.json()) as { requests: LabRequest[]; pendingLabCount: number }
+    } catch {
+      return null
+    }
+  },
+
+  async pushLabOrdersToMySql(patient: PatientRecord, orders: readonly LabRequest[]): Promise<void> {
+    const token = this.getToken()
+    if (!token || orders.length === 0) return
+    try {
+      await fetch(`${API_BASE}/api/lab/requests`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          patient,
+          orders: orders.map((o) => ({
+            id: o.id,
+            requestNumber: o.requestNumber,
+            templateId: o.templateId,
+            templateName: o.template.name,
+            paymentMethod: o.paymentMethod,
+            discountNgn: o.discountNgn,
+            clinicalNotes: o.clinicalNotes,
+            referringHospital: o.referringHospital,
+            recordedBy: o.recordedBy,
+          })),
+        }),
+      })
+    } catch {
+      // Offline fallback remains stored locally
+    }
+  },
+
+  async markLabSampleCollectedRemote(requestId: string): Promise<void> {
+    const token = this.getToken()
+    if (!token) return
+    try {
+      await fetch(`${API_BASE}/api/lab/requests/${encodeURIComponent(requestId)}/collect`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}` },
+      })
+    } catch {
+      // Offline fallback remains stored locally
+    }
+  },
+
+  async saveLabResultsRemote(req: LabRequest): Promise<void> {
+    const token = this.getToken()
+    if (!token) return
+    if (req.status !== 'in_progress' && req.status !== 'pending_approval' && req.status !== 'completed') {
+      return
+    }
+    try {
+      await fetch(`${API_BASE}/api/lab/requests/${encodeURIComponent(req.id)}/results`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          status: req.status,
+          resultValues: req.resultValues,
+          interpretation: req.interpretation,
+          technicianNote: req.technicianNote,
+          criticalAlerts: req.criticalAlerts,
+          patientName: req.patient.fullName,
+          templateName: req.template.name,
+          requestNumber: req.requestNumber,
+        }),
+      })
+    } catch {
+      // Offline fallback remains stored locally
+    }
   },
 
   async syncAllToMySql(canSyncPharmacy: boolean): Promise<{

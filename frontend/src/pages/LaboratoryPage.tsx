@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PrintDocumentModal } from '../components/portal/PrintDocumentModal'
 import {
@@ -7,7 +7,10 @@ import {
 } from '../components/portal/SweetConfirmModal'
 import { Icon } from '../components/ui/Icon'
 import { useAuth } from '../context/useAuth'
-import { limsStore } from '../services/limsStore'
+import { apiBridge } from '../services/apiBridge'
+import { LIMS_DATA_UPDATED_EVENT, limsStore } from '../services/limsStore'
+import { sendAppNotification } from '../services/notifications'
+import { playOneShotChime } from '../services/soundAlert'
 import type { LabRequest, LabRequestStatus } from '../types/lims'
 import { evaluateFieldValue } from '../utils/clinicalFlags'
 
@@ -39,6 +42,35 @@ export function LaboratoryPage() {
     setToast({ type, text })
     window.setTimeout(() => setToast((prev) => (prev?.text === text ? null : prev)), 3600)
   }
+
+  // Pull live lab orders from VPS MySQL on mount & whenever SSE signals a new request
+  useEffect(() => {
+    let cancelled = false
+    const syncRemote = async () => {
+      const remote = await apiBridge.fetchRemoteLabRequests()
+      if (cancelled || !remote?.requests) return
+      const local = limsStore.listRequests()
+      const merged = [...local]
+      for (const r of remote.requests) {
+        const idx = merged.findIndex((m) => m.id === r.id || m.requestNumber === r.requestNumber)
+        if (idx === -1) merged.unshift(r)
+        else merged[idx] = r
+      }
+      setRequests(merged)
+    }
+    void syncRemote()
+    const onRefresh = () => {
+      setRequests(limsStore.listRequests())
+      void syncRemote()
+    }
+    window.addEventListener(LIMS_DATA_UPDATED_EVENT, onRefresh)
+    window.addEventListener('f2c:sse-lab-event', onRefresh)
+    return () => {
+      cancelled = true
+      window.removeEventListener(LIMS_DATA_UPDATED_EVENT, onRefresh)
+      window.removeEventListener('f2c:sse-lab-event', onRefresh)
+    }
+  }, [])
 
   const refreshAndSelect = (targetId?: string) => {
     const fresh = limsStore.listRequests()
@@ -103,8 +135,16 @@ export function LaboratoryPage() {
       cancelLabel: 'Go Back',
       onConfirm: () => {
         limsStore.markSampleCollected(activeOrder.id, user)
+        void apiBridge.markLabSampleCollectedRemote(activeOrder.id)
         setConfirmConfig(null)
         refreshAndSelect(activeOrder.id)
+        playOneShotChime('success')
+        void sendAppNotification({
+          title: `Sample Collected — ${activeOrder.requestNumber}`,
+          body: `${activeOrder.template.name} for ${activeOrder.patient.fullName} is now in the lab.`,
+          tag: `collect-${activeOrder.id}`,
+          url: '/portal/laboratory',
+        })
         showToast('ok', `Sample marked collected for ${activeOrder.requestNumber}.`)
       },
     })
@@ -121,8 +161,26 @@ export function LaboratoryPage() {
         mode,
         actor: user,
       })
+      void apiBridge.saveLabResultsRemote(updated)
       setConfirmConfig(null)
       refreshAndSelect(updated.id)
+      if (mode === 'approve_and_sign') {
+        playOneShotChime('ready')
+        void sendAppNotification({
+          title: `Test Result Ready — ${updated.patient.fullName}`,
+          body: `${updated.template.name} (${updated.requestNumber}) is signed and ready for verification.`,
+          tag: `ready-${updated.id}`,
+          url: `/verify/lab/${encodeURIComponent(updated.requestNumber)}`,
+        })
+      } else if (mode === 'submit_for_approval') {
+        playOneShotChime('alert')
+        void sendAppNotification({
+          title: `Awaiting MLS Approval — ${updated.requestNumber}`,
+          body: `${updated.template.name} for ${updated.patient.fullName} is ready for sign-off.`,
+          tag: `mls-${updated.id}`,
+          url: '/portal/laboratory',
+        })
+      }
       const label =
         mode === 'approve_and_sign'
           ? `Report ${updated.requestNumber} approved & signed! QR link is now live.`

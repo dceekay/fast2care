@@ -111,6 +111,104 @@ function mapSaleRow(row: RowDataPacket) {
 
 export function createLimsRouter(pool: Pool, config: AppConfig) {
   const router = express.Router();
+
+  // Real-time Server-Sent Events (SSE) hub for instant Reception <-> Lab/Radiology <-> Admin alerts
+  type SseClient = { userId: string; role: StaffRole; res: Response };
+  const sseClients = new Set<SseClient>();
+
+  const broadcastSse = (roles: readonly StaffRole[] | "all", event: {
+    type: string;
+    title: string;
+    body: string;
+    url?: string;
+    pendingLabCount?: number;
+    requestNumber?: string;
+  }) => {
+    const payload = `data: ${JSON.stringify({ ...event, ts: new Date().toISOString() })}\n\n`;
+    for (const client of sseClients) {
+      if (roles === "all" || roles.includes(client.role)) {
+        try {
+          client.res.write(payload);
+        } catch {
+          sseClients.delete(client);
+        }
+      }
+    }
+  };
+
+  const notifyRoles = async (
+    executor: Pick<Pool, "query">,
+    roles: readonly StaffRole[],
+    input: { type: string; title: string; body: string },
+  ) => {
+    if (roles.length === 0) return;
+    const placeholders = roles.map(() => "?").join(",");
+    const [users] = await executor.query<RowDataPacket[]>(
+      `SELECT id FROM staff_users WHERE role IN (${placeholders}) AND is_active = 1`,
+      [...roles],
+    );
+    for (const u of users) {
+      const notifId = `ntf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      await executor.query(
+        `INSERT INTO staff_notifications (id, recipient_user_id, type, title, body)
+         VALUES (?, ?, ?, ?, ?)`,
+        [notifId, String(u.id), input.type, input.title, input.body],
+      );
+    }
+  };
+
+  const getPendingLabCount = async (executor: Pick<Pool, "query">): Promise<number> => {
+    const [rows] = await executor.query<RowDataPacket[]>(
+      "SELECT COUNT(*) AS cnt FROM lab_requests WHERE status = 'pending'",
+    );
+    return Number(rows[0]?.cnt ?? 0);
+  };
+
+  router.get("/events/stream", async (req, res) => {
+    const rawToken =
+      typeof req.query.token === "string"
+        ? req.query.token.trim()
+        : (req.headers.authorization?.startsWith("Bearer ")
+            ? req.headers.authorization.slice(7).trim()
+            : "");
+    const payload = rawToken ? verifyAuthToken(rawToken, config.jwtSecret) : null;
+    if (!payload) {
+      res.status(401).json({ error: "Authentication required" });
+      return;
+    }
+
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+
+    const client: SseClient = { userId: payload.sub, role: payload.role, res };
+    sseClients.add(client);
+
+    const pendingLabCount = await getPendingLabCount(pool).catch(() => 0);
+    res.write(
+      `data: ${JSON.stringify({
+        type: "connected",
+        pendingLabCount,
+        ts: new Date().toISOString(),
+      })}\n\n`,
+    );
+
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(": ping\n\n");
+      } catch {
+        clearInterval(heartbeat);
+        sseClients.delete(client);
+      }
+    }, 25000);
+
+    req.on("close", () => {
+      clearInterval(heartbeat);
+      sseClients.delete(client);
+    });
+  });
   const highValueSaleThresholdNgn = 250_000;
 
   const notifyAdmins = async (
@@ -716,6 +814,300 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
       next(err);
     }
   });
+
+  router.get(
+    "/lab/requests",
+    requireAuth,
+    requirePerm(["reception.read", "lab.read", "lab.result", "audit.review", "users.manage"]),
+    async (_req, res, next) => {
+      try {
+        const [rows] = await pool.query<RowDataPacket[]>(
+          `SELECT r.*, p.mrn, p.full_name AS p_name, p.gender AS p_gender, p.age AS p_age, p.phone AS p_phone, p.address AS p_address, p.referring_hospital AS p_ref, p.created_at AS p_created,
+                  t.code AS t_code, t.name AS t_name, t.category AS t_cat, t.form_type AS t_form, t.specimen AS t_spec, t.report_title AS t_title, t.price_ngn AS t_price, t.turnaround_time AS t_tat, t.fields_json AS t_fields, t.notes AS t_notes, t.is_active AS t_active, t.created_at AS t_created, t.updated_at AS t_updated
+           FROM lab_requests r
+           JOIN patients p ON p.id = r.patient_id
+           JOIN lab_templates t ON t.id = r.template_id
+           ORDER BY r.created_at DESC
+           LIMIT 200`,
+        );
+        const requests = rows.map((r) => ({
+          id: String(r.id),
+          requestNumber: String(r.request_number),
+          patientId: String(r.patient_id),
+          templateId: String(r.template_id),
+          status: String(r.status),
+          paymentMethod: String(r.payment_method),
+          discountNgn: Number(r.discount_ngn),
+          clinicalNotes: String(r.clinical_notes ?? ""),
+          referringHospital: String(r.referring_hospital ?? ""),
+          resultValues: parseJsonSafe(r.result_values_json, {}),
+          interpretation: String(r.interpretation ?? ""),
+          technicianNote: String(r.technician_note ?? ""),
+          criticalAlerts: parseJsonSafe(r.critical_alerts_json, []),
+          recordedBy: String(r.recorded_by),
+          preparedBy: r.prepared_by ? String(r.prepared_by) : null,
+          completedBy: r.completed_by ? String(r.completed_by) : null,
+          sampleCollectedAt: r.sample_collected_at ? new Date(r.sample_collected_at).toISOString() : null,
+          completedAt: r.completed_at ? new Date(r.completed_at).toISOString() : null,
+          createdAt: new Date(r.created_at).toISOString(),
+          patient: {
+            id: String(r.patient_id),
+            mrn: String(r.mrn),
+            fullName: String(r.p_name),
+            gender: String(r.p_gender),
+            age: r.p_age !== null ? Number(r.p_age) : null,
+            phone: String(r.p_phone ?? ""),
+            address: String(r.p_address ?? ""),
+            referringHospital: String(r.p_ref ?? ""),
+            createdAt: new Date(r.p_created).toISOString(),
+          },
+          template: {
+            id: String(r.template_id),
+            code: String(r.t_code),
+            name: String(r.t_name),
+            category: String(r.t_cat),
+            formType: String(r.t_form),
+            specimen: String(r.t_spec),
+            reportTitle: String(r.t_title),
+            priceNgn: Number(r.t_price),
+            turnaroundTime: String(r.t_tat),
+            fields: parseJsonSafe(r.t_fields, []),
+            notes: String(r.t_notes ?? ""),
+            isActive: Boolean(r.t_active),
+            createdAt: new Date(r.t_created).toISOString(),
+            updatedAt: new Date(r.t_updated).toISOString(),
+          },
+        }));
+        const pendingLabCount = requests.filter((x) => x.status === "pending").length;
+        res.json({ requests, pendingLabCount });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.post(
+    "/lab/requests",
+    requireAuth,
+    requirePerm(["reception.create", "lab.create", "users.manage"]),
+    async (req: AuthedRequest, res, next) => {
+      const conn = await pool.getConnection();
+      try {
+        const body = z
+          .object({
+            patient: z.object({
+              id: z.string().min(1),
+              mrn: z.string().min(1),
+              fullName: z.string().min(1),
+              gender: z.string().default("male"),
+              age: z.number().nullable().optional(),
+              phone: z.string().optional().default(""),
+              address: z.string().optional().default("Rijiyar Zaki, Kano"),
+              referringHospital: z.string().optional().default("Walk-In Self Request"),
+            }),
+            orders: z.array(
+              z.object({
+                id: z.string().min(1),
+                requestNumber: z.string().min(1),
+                templateId: z.string().min(1),
+                templateName: z.string().optional().default("Lab Test"),
+                paymentMethod: z.string().default("cash"),
+                discountNgn: z.number().optional().default(0),
+                clinicalNotes: z.string().optional().default(""),
+                referringHospital: z.string().optional().default(""),
+                recordedBy: z.string().optional().default("Reception"),
+              }),
+            ),
+          })
+          .parse(req.body);
+
+        await conn.beginTransaction();
+
+        await conn.query(
+          `INSERT INTO patients (id, mrn, full_name, gender, age, phone, address, referring_hospital)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE full_name = VALUES(full_name), phone = VALUES(phone), age = VALUES(age)`,
+          [
+            body.patient.id,
+            body.patient.mrn,
+            body.patient.fullName,
+            body.patient.gender,
+            body.patient.age ?? null,
+            body.patient.phone,
+            body.patient.address,
+            body.patient.referringHospital,
+          ],
+        );
+
+        for (const o of body.orders) {
+          await conn.query(
+            `INSERT IGNORE INTO lab_requests
+             (id, request_number, patient_id, template_id, status, payment_method, discount_ngn, clinical_notes, referring_hospital, result_values_json, interpretation, technician_note, critical_alerts_json, recorded_by)
+             VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, '{}', '', '', '[]', ?)`,
+            [
+              o.id,
+              o.requestNumber,
+              body.patient.id,
+              o.templateId,
+              o.paymentMethod,
+              o.discountNgn,
+              o.clinicalNotes,
+              o.referringHospital || body.patient.referringHospital,
+              o.recordedBy || req.auth?.fullName || "Reception",
+            ],
+          );
+        }
+
+        const testNames = body.orders.map((o) => o.templateName).join(", ");
+        const title = `New Test Request — ${body.patient.fullName}`;
+        const notifBody = `${body.orders.length} test(s): ${testNames}. Collect sample to stop alarm.`;
+        await notifyRoles(conn, ["lab_scientist", "lab_technician", "admin"], {
+          type: "lab_request_new",
+          title,
+          body: notifBody,
+        });
+
+        const pendingLabCount = await getPendingLabCount(conn);
+        await conn.commit();
+
+        broadcastSse(["lab_scientist", "lab_technician", "admin"], {
+          type: "lab.request.created",
+          title,
+          body: notifBody,
+          url: "/portal/laboratory",
+          pendingLabCount,
+          requestNumber: body.orders[0]?.requestNumber,
+        });
+
+        res.status(201).json({ status: "created", count: body.orders.length, pendingLabCount });
+      } catch (err) {
+        await conn.rollback();
+        next(err);
+      } finally {
+        conn.release();
+      }
+    },
+  );
+
+  router.patch(
+    "/lab/requests/:id/collect",
+    requireAuth,
+    requirePerm(["lab.result", "users.manage"]),
+    async (req: AuthedRequest, res, next) => {
+      try {
+        await pool.query(
+          `UPDATE lab_requests
+           SET status = 'sample_collected', sample_collected_at = NOW(), prepared_by = COALESCE(prepared_by, ?)
+           WHERE id = ? OR request_number = ?`,
+          [req.auth?.fullName ?? "Lab Staff", req.params.id, req.params.id],
+        );
+        const pendingLabCount = await getPendingLabCount(pool);
+        const title = `Sample Collected — ${req.params.id}`;
+        const notifBody = `Sample collected by ${req.auth?.fullName ?? "Lab"}. ${pendingLabCount} pending order(s) left.`;
+        await notifyRoles(pool, ["reception", "admin"], {
+          type: "lab_sample_collected",
+          title,
+          body: notifBody,
+        });
+        broadcastSse(["lab_scientist", "lab_technician", "reception", "admin"], {
+          type: "lab.sample.collected",
+          title,
+          body: notifBody,
+          url: "/portal/laboratory",
+          pendingLabCount,
+          requestNumber: String(req.params.id),
+        });
+        res.json({ status: "sample_collected", pendingLabCount });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.patch(
+    "/lab/requests/:id/results",
+    requireAuth,
+    requirePerm(["lab.result", "lab.approve", "users.manage"]),
+    async (req: AuthedRequest, res, next) => {
+      try {
+        const body = z
+          .object({
+            status: z.enum(["in_progress", "pending_approval", "completed"]),
+            resultValues: z.record(z.string(), z.unknown()).optional().default({}),
+            interpretation: z.string().optional().default(""),
+            technicianNote: z.string().optional().default(""),
+            criticalAlerts: z.array(z.string()).optional().default([]),
+            patientName: z.string().optional().default("Patient"),
+            templateName: z.string().optional().default("Lab Test"),
+            requestNumber: z.string().optional().default(String(req.params.id)),
+          })
+          .parse(req.body);
+
+        await pool.query(
+          `UPDATE lab_requests
+           SET status = ?, result_values_json = ?, interpretation = ?, technician_note = ?, critical_alerts_json = ?,
+               prepared_by = COALESCE(prepared_by, ?),
+               sample_collected_at = COALESCE(sample_collected_at, NOW()),
+               completed_by = CASE WHEN ? = 'completed' THEN ? ELSE completed_by END,
+               completed_at = CASE WHEN ? = 'completed' THEN NOW() ELSE completed_at END
+           WHERE id = ? OR request_number = ?`,
+          [
+            body.status,
+            JSON.stringify(body.resultValues),
+            body.interpretation,
+            body.technicianNote,
+            JSON.stringify(body.criticalAlerts),
+            req.auth?.fullName ?? "Lab Staff",
+            body.status,
+            req.auth?.fullName ?? "MLS Scientist",
+            body.status,
+            req.params.id,
+            req.params.id,
+          ],
+        );
+
+        const pendingLabCount = await getPendingLabCount(pool);
+
+        if (body.status === "pending_approval") {
+          const title = `Awaiting MLS Sign-Off — ${body.requestNumber}`;
+          const notifBody = `${body.templateName} for ${body.patientName} is ready for Scientist approval.`;
+          await notifyRoles(pool, ["lab_scientist", "admin"], {
+            type: "lab_pending_approval",
+            title,
+            body: notifBody,
+          });
+          broadcastSse(["lab_scientist", "admin"], {
+            type: "lab.pending_approval",
+            title,
+            body: notifBody,
+            url: "/portal/laboratory",
+            pendingLabCount,
+            requestNumber: body.requestNumber,
+          });
+        } else if (body.status === "completed") {
+          const title = `Test Result Ready — ${body.patientName}`;
+          const notifBody = `${body.templateName} (${body.requestNumber}) has been signed and is ready for the patient.`;
+          await notifyRoles(pool, ["reception", "admin", "auditor"], {
+            type: "lab_report_ready",
+            title,
+            body: notifBody,
+          });
+          broadcastSse(["reception", "admin", "auditor", "lab_scientist", "lab_technician"], {
+            type: "lab.report.ready",
+            title,
+            body: notifBody,
+            url: "/portal/reception",
+            pendingLabCount,
+            requestNumber: body.requestNumber,
+          });
+        }
+
+        res.json({ status: body.status, pendingLabCount });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
 
   router.get("/public/verify/lab/:code", async (req, res, next) => {
     try {

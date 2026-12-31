@@ -7,7 +7,9 @@ import { Icon } from '../components/ui/Icon'
 import { useAuth } from '../context/useAuth'
 import { formatNaira } from '../data/labTests'
 import { LIMS_DATA_UPDATED_EVENT, limsStore } from '../services/limsStore'
+import { sendAppNotification } from '../services/notifications'
 import { pharmacyDb, type PharmacyMedicine, type PharmacySale } from '../services/pharmacyDb'
+import { playOneShotChime } from '../services/soundAlert'
 import type { ActivityCategory, ActivityLogItem, AuditRecord, LabRequest } from '../types/lims'
 
 type AuditTab = 'transactions' | 'stock' | 'logs'
@@ -205,6 +207,15 @@ export function AuditorPage() {
         })
         setConfirmConfig(null)
         refreshSyncStores()
+        if (status === 'flagged') {
+          playOneShotChime('alert')
+          void sendAppNotification({
+            title: `Audit Discrepancy Flagged — ${tx.refCode}`,
+            body: note || `Flagged ${tx.refCode} (${formatNaira(tx.amountNgn)}) for Admin review.`,
+            tag: `audit-flag-${tx.targetId}`,
+            url: '/portal/audit',
+          })
+        }
         showToast(
           status === 'verified'
             ? `Confirmed ${tx.refCode} as genuine.`
@@ -251,6 +262,15 @@ export function AuditorPage() {
         })
         setConfirmConfig(null)
         refreshSyncStores()
+        if (status === 'flagged') {
+          playOneShotChime('alert')
+          void sendAppNotification({
+            title: `Stock Variance Flagged — ${med.name}`,
+            body: autoNote,
+            tag: `audit-stock-${med.id}`,
+            url: '/portal/audit',
+          })
+        }
         showToast(
           status === 'verified'
             ? `Stock verified for ${med.name}.`
