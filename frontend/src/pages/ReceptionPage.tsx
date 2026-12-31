@@ -10,6 +10,48 @@ import { formatNaira } from '../data/labTests'
 import { limsStore } from '../services/limsStore'
 import type { LabRequest, LabTemplate, PatientRecord, PaymentMethod } from '../types/lims'
 
+const POPULAR_TEMPLATE_IDS: readonly string[] = [
+  'fbc',
+  'mp-widal',
+  'fbs-rbs',
+  'urinalysis',
+  'rad-obstetric-uss',
+  'rad-abdominopelvic-uss',
+  'rad-chest-xray-report',
+  'rad-ecg-12lead',
+] as const
+
+const SEARCH_ALIASES: Record<string, readonly string[]> = {
+  scan: ['ultrasound', 'uss', 'echo', 'doppler', 'radiology'],
+  uss: ['ultrasound', 'scan', 'radiology'],
+  ultrasound: ['uss', 'scan', 'obstetric', 'pelvic', 'abdominal'],
+  xray: ['x-ray', 'radiograph', 'chest', 'spine', 'limb'],
+  'x-ray': ['xray', 'radiograph', 'chest', 'spine', 'limb'],
+  pregnancy: ['obstetric', 'pt', 'hcg', 'pelvic'],
+  heart: ['ecg', 'echo', 'lipid', 'cardiology'],
+  malaria: ['mp', 'widal', 'parasite'],
+  typhoid: ['widal', 'mp'],
+  sugar: ['fbs', 'rbs', 'glucose', 'hba1c', 'diabetes'],
+  blood: ['fbc', 'pcv', 'genotype', 'grouping', 'hb'],
+  kidney: ['renal', 'e/u/cr', 'creatinine', 'urea'],
+  liver: ['lft', 'bilirubin', 'hepatitis'],
+  ulcer: ['h. pylori', 'pylori', 'stool'],
+  urine: ['urinalysis', 'm/c/s', 'mcs'],
+  hep: ['hepatitis', 'hbsag', 'hcv'],
+}
+
+function matchesSmartTemplateQuery(tpl: LabTemplate, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase()
+  if (!q) return true
+  const haystack = `${tpl.name} ${tpl.code} ${tpl.category} ${tpl.specimen} ${tpl.notes}`.toLowerCase()
+  const tokens = q.split(/\s+/).filter(Boolean)
+  return tokens.every((tok) => {
+    if (haystack.includes(tok)) return true
+    const aliases = SEARCH_ALIASES[tok]
+    return aliases ? aliases.some((alias) => haystack.includes(alias)) : false
+  })
+}
+
 export function ReceptionPage() {
   const { user } = useAuth()
   const [patients, setPatients] = useState<PatientRecord[]>(() => limsStore.listPatients())
@@ -45,17 +87,19 @@ export function ReceptionPage() {
   }, [templates])
 
   const filteredTemplates = useMemo(() => {
-    const q = testSearch.trim().toLowerCase()
     return templates.filter((t) => {
       if (selectedCategory !== 'All' && t.category !== selectedCategory) return false
-      if (!q) return true
-      return (
-        t.name.toLowerCase().includes(q) ||
-        t.code.toLowerCase().includes(q) ||
-        t.category.toLowerCase().includes(q)
-      )
+      return matchesSmartTemplateQuery(t, testSearch)
     })
   }, [templates, testSearch, selectedCategory])
+
+  const popularTemplates = useMemo(
+    () =>
+      POPULAR_TEMPLATE_IDS.map((id) => templates.find((t) => t.id === id)).filter(
+        (t): t is LabTemplate => Boolean(t),
+      ),
+    [templates],
+  )
 
   const selectedTemplates = useMemo(
     () => templates.filter((t) => selectedTplIds.includes(t.id)),
@@ -273,11 +317,35 @@ export function ReceptionPage() {
             <Icon name="search" />
             <input
               type="search"
-              placeholder="Search any lab or radiology test (FBC, Ultrasound, X-Ray, ECG, Malaria)…"
+              placeholder="Just type anything: scan, ultrasound, x-ray, ecg, malaria, sugar, fbc, kidney…"
               value={testSearch}
               onChange={(e) => setTestSearch(e.target.value)}
             />
           </div>
+
+          {!testSearch.trim() && popularTemplates.length > 0 && (
+            <div style={{ marginBottom: 10 }}>
+              <span className="pos-pay-label" style={{ marginBottom: 6 }}>
+                Most Common Tests &amp; Scans (1-Tap)
+              </span>
+              <div className="studio-cat-pills">
+                {popularTemplates.map((tpl) => {
+                  const picked = selectedTplIds.includes(tpl.id)
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      className={picked ? 'studio-cat-pill active' : 'studio-cat-pill'}
+                      onClick={() => toggleTpl(tpl.id)}
+                    >
+                      {picked ? '✓ ' : '+ '}
+                      {tpl.name.split('(')[0].trim()}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="studio-cat-pills" style={{ marginBottom: 12 }}>
             {templateCategories.map((cat) => (

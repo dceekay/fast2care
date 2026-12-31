@@ -194,12 +194,32 @@ function readStoredTemplates(): LabTemplate[] {
     if (raw) {
       const parsed = JSON.parse(raw) as LabTemplate[]
       if (Array.isArray(parsed) && parsed.length > 0) {
+        let changed = false
+        // Upgrade previously-draft radiology seeds that are now active with official prices
+        for (let i = 0; i < parsed.length; i += 1) {
+          const curr = parsed[i]
+          if (
+            (curr.id === 'rad-chest-xray-report' || curr.id === 'rad-general-ultrasound-report') &&
+            !curr.isActive &&
+            curr.priceNgn === 0
+          ) {
+            const freshSeed = SEED_FAST2CARE_TEMPLATES.find((s) => s.id === curr.id)
+            if (freshSeed) {
+              parsed[i] = cloneTemplates([freshSeed])[0]
+              changed = true
+            }
+          }
+        }
         const known = new Set(parsed.map((template) => template.id))
         const additions = SEED_FAST2CARE_TEMPLATES.filter((template) => !known.has(template.id))
-        if (!additions.length) return parsed
-        const migrated = [...parsed, ...cloneTemplates(additions)]
-        window.localStorage.setItem(STORAGE_KEYS.templates, JSON.stringify(migrated))
-        return migrated
+        if (additions.length > 0) {
+          parsed.push(...cloneTemplates(additions))
+          changed = true
+        }
+        if (changed) {
+          window.localStorage.setItem(STORAGE_KEYS.templates, JSON.stringify(parsed))
+        }
+        return parsed
       }
     }
   } catch {

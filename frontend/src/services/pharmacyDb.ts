@@ -987,10 +987,147 @@ const SEED_MEDICINES: readonly PharmacyMedicine[] = [
     batchNumber: 'BT-2611RB',
     expiryDate: '2028-06-30',
     nafdacNo: '04-0082',
-    stockQty: 50,
-    reorderLevel: 12,
+    stockQty: 20,
+    reorderLevel: 8,
     costPriceNgn: 650,
     sellingPriceNgn: 1050,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  // --- ADDITIONAL POPULAR NIGERIAN MEDS & SUPPLEMENTS (8) ---
+  {
+    id: 'med-zentel',
+    sku: 'RX-058',
+    barcode: '6154000010582',
+    name: 'Albendazole 400mg Tablets (Zentel / Worm Expeller)',
+    category: 'Analgesic & GI',
+    unit: 'Pack (1s)',
+    batchNumber: 'BT-2611ZN',
+    expiryDate: '2028-03-31',
+    nafdacNo: '04-2190',
+    stockQty: 20,
+    reorderLevel: 8,
+    costPriceNgn: 950,
+    sellingPriceNgn: 1450,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-septrin',
+    sku: 'RX-059',
+    barcode: '6154000010599',
+    name: 'Co-trimoxazole 480mg Tablets (Septrin)',
+    category: 'Antibiotic',
+    unit: 'Card (10s)',
+    batchNumber: 'BT-2610SP',
+    expiryDate: '2028-01-31',
+    nafdacNo: '04-0719',
+    stockQty: 20,
+    reorderLevel: 8,
+    costPriceNgn: 350,
+    sellingPriceNgn: 600,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-postinor',
+    sku: 'RX-060',
+    barcode: '6154000010605',
+    name: 'Levonorgestrel 1.5mg Tablet (Postinor-2)',
+    category: 'Chronic Care',
+    unit: 'Pack (1s)',
+    batchNumber: 'BT-2611PN',
+    expiryDate: '2028-05-31',
+    nafdacNo: '04-8821',
+    stockQty: 20,
+    reorderLevel: 6,
+    costPriceNgn: 1700,
+    sellingPriceNgn: 2500,
+    discountEligible: false,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-vitd3',
+    sku: 'RX-061',
+    barcode: '6154000010612',
+    name: 'Vitamin D3 2000 IU Softgels (Bone & Immunity)',
+    category: 'Supplements & Vitamins',
+    unit: 'Bottle (60s)',
+    batchNumber: 'BT-2611VD',
+    expiryDate: '2028-04-30',
+    nafdacNo: 'A7-7201',
+    stockQty: 20,
+    reorderLevel: 6,
+    costPriceNgn: 5200,
+    sellingPriceNgn: 7200,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-magnesium',
+    sku: 'RX-062',
+    barcode: '6154000010629',
+    name: 'Magnesium Glycinate 400mg Capsules (Sleep & Nerves)',
+    category: 'Supplements & Vitamins',
+    unit: 'Bottle (60s)',
+    batchNumber: 'BT-2611MG',
+    expiryDate: '2028-04-30',
+    nafdacNo: 'A7-7315',
+    stockQty: 20,
+    reorderLevel: 6,
+    costPriceNgn: 6800,
+    sellingPriceNgn: 9200,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-probiotics',
+    sku: 'RX-063',
+    barcode: '6154000010636',
+    name: 'Daily Probiotics + Prebiotics Capsules (Gut Health)',
+    category: 'Supplements & Vitamins',
+    unit: 'Bottle (30s)',
+    batchNumber: 'BT-2610PB',
+    expiryDate: '2028-02-28',
+    nafdacNo: 'A7-7410',
+    stockQty: 20,
+    reorderLevel: 6,
+    costPriceNgn: 6200,
+    sellingPriceNgn: 8500,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-gaviscon',
+    sku: 'RX-064',
+    barcode: '6154000010643',
+    name: 'Gaviscon Double Action Peppermint Liquid (200ml)',
+    category: 'Analgesic & GI',
+    unit: 'Bottle (200ml)',
+    batchNumber: 'BT-2610GV',
+    expiryDate: '2028-01-31',
+    nafdacNo: '04-6912',
+    stockQty: 20,
+    reorderLevel: 6,
+    costPriceNgn: 4400,
+    sellingPriceNgn: 5800,
+    discountEligible: true,
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  },
+  {
+    id: 'med-multivit-syrup',
+    sku: 'RX-065',
+    barcode: '6154000010650',
+    name: 'Abidec / Wellkid Paediatric Multivitamin Syrup (150ml)',
+    category: 'Supplements & Vitamins',
+    unit: 'Bottle (150ml)',
+    batchNumber: 'BT-2611MV',
+    expiryDate: '2028-03-31',
+    nafdacNo: 'A7-3305',
+    stockQty: 20,
+    reorderLevel: 6,
+    costPriceNgn: 3800,
+    sellingPriceNgn: 5200,
     discountEligible: true,
     updatedAt: '2026-12-28T08:00:00.000Z',
   },
@@ -1207,20 +1344,38 @@ export const pharmacyDb = {
     const db = await openDb()
     const writeTx = db.transaction(['medicines', 'sales'], 'readwrite')
     const medStore = writeTx.objectStore('medicines')
+
+    let applyTestStock20 = false
+    try {
+      if (window.localStorage.getItem('f2c_test_stock_20_v1') !== 'done') {
+        applyTestStock20 = true
+      }
+    } catch {
+      // Ignore storage error
+    }
+
     for (const item of SEED_MEDICINES) {
       const existing = (await txPromise(medStore.get(item.id))) as PharmacyMedicine | undefined
       if (!existing) {
-        medStore.put({ ...item })
+        medStore.put({ ...item, stockQty: 20 })
       } else {
-        const needsCategoryUpgrade =
-          (existing.category as string) === 'Vitamins & Wellness'
-        if (!existing.barcode || needsCategoryUpgrade) {
+        const needsCategoryUpgrade = (existing.category as string) === 'Vitamins & Wellness'
+        if (!existing.barcode || needsCategoryUpgrade || applyTestStock20) {
           medStore.put({
             ...existing,
             barcode: existing.barcode ?? item.barcode,
             category: needsCategoryUpgrade ? 'Supplements & Vitamins' : existing.category,
+            stockQty: applyTestStock20 ? 20 : existing.stockQty,
           })
         }
+      }
+    }
+
+    if (applyTestStock20) {
+      try {
+        window.localStorage.setItem('f2c_test_stock_20_v1', 'done')
+      } catch {
+        // Ignore
       }
     }
 
