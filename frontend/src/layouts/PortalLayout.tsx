@@ -130,6 +130,7 @@ export function PortalLayout({ children }: { children: ReactNode }) {
           body?: string
           url?: string
           pendingLabCount?: number
+          requestNumber?: string
         }
         if (typeof evt.pendingLabCount === 'number') {
           setPendingLabCount(evt.pendingLabCount)
