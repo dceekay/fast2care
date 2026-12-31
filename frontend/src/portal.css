@@ -4855,3 +4855,103 @@
     box-shadow: none !important;
   }
 }
+
+
+/* Universal Glassmorphic Notification Drawer & Live Sound Toast */
+.portal-notif-drawer {
+  background: rgba(255, 255, 255, 0.86) !important;
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+}
+
+.portal-shell.theme-dark .portal-notif-drawer {
+  background: rgba(15, 23, 42, 0.88) !important;
+  border-color: rgba(148, 163, 184, 0.2);
+}
+
+.notif-drawer-tabs {
+  display: flex;
+  gap: 8px;
+  padding: 0 14px 10px;
+}
+
+.notif-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.notif-unread-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #058743;
+  display: inline-block;
+}
+
+.admin-alert-item.unread {
+  border-left: 3px solid #058743;
+}
+
+@keyframes toastSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.live-notif-toast {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 110;
+  max-width: 340px;
+  padding: 12px 15px;
+  border-radius: 14px;
+  background: rgba(15, 22, 59, 0.92);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  box-shadow: 0 18px 40px -14px rgba(8, 12, 34, 0.55);
+  cursor: pointer;
+  animation: toastSlideIn 220ms ease;
+}
+
+.live-notif-toast svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: #34d399;
+}
+
+.live-notif-toast strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.live-notif-toast span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.84);
+  line-height: 1.35;
+}
+
+@media (max-width: 600px) {
+  .live-notif-toast {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    max-width: none;
+  }
+}

@@ -30,6 +30,7 @@ const STORAGE_KEYS = {
 
 export const TEMPLATES_UPDATED_EVENT = 'f2c:templates-updated'
 export const LIMS_DATA_UPDATED_EVENT = 'f2c:lims-updated'
+export const NEW_NOTIFICATION_EVENT = 'f2c:new-notification'
 
 export type SyncQueueItem = {
   id: string
@@ -885,6 +886,7 @@ export const limsStore = {
         window.localStorage.setItem(STORAGE_KEYS.activityOutbox, JSON.stringify([...pending, entry.id].slice(-500)))
       }
       window.dispatchEvent(new Event(LIMS_DATA_UPDATED_EVENT))
+      window.dispatchEvent(new CustomEvent<ActivityLogItem>(NEW_NOTIFICATION_EVENT, { detail: entry }))
     } catch {
       // Ignore
     }

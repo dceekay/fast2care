@@ -12,7 +12,7 @@ import {
   type NotificationSupportState,
 } from '../services/notifications'
 import { pharmacyDb } from '../services/pharmacyDb'
-import { LIMS_DATA_UPDATED_EVENT, limsStore } from '../services/limsStore'
+import { LIMS_DATA_UPDATED_EVENT, limsStore, NEW_NOTIFICATION_EVENT } from '../services/limsStore'
 import { getCurrentPharmacyShift, touchPharmacyShift } from '../services/pharmacyShift'
 import {
   isLabAlarmMuted,
@@ -23,7 +23,7 @@ import {
   stopContinuousLabAlarm,
   unlockAudioContext,
 } from '../services/soundAlert'
-import { ROLE_LABELS, type PermissionKey } from '../types/lims'
+import { ROLE_LABELS, type ActivityLogItem, type PermissionKey } from '../types/lims'
 
 type PortalNavItem = {
   to: string
@@ -69,7 +69,27 @@ export function PortalLayout({ children }: { children: ReactNode }) {
   const [themeGlow, setThemeGlow] = useState(false)
   const [showSignOutOptions, setShowSignOutOptions] = useState(false)
   const [adminAlerts, setAdminAlerts] = useState<AdminNotification[]>([])
-  const [showAdminAlerts, setShowAdminAlerts] = useState(false)
+  const [showNotifDrawer, setShowNotifDrawer] = useState(false)
+  const [notifFilter, setNotifFilter] = useState<'all' | 'unread'>('all')
+  const [activityFeed, setActivityFeed] = useState<ActivityLogItem[]>(() =>
+    limsStore.listActivityLogs().slice(0, 60),
+  )
+  const [readIds, setReadIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('f2c_read_notifs_v1')
+      const parsed = raw ? (JSON.parse(raw) as string[]) : []
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
+  })
+  const [liveToast, setLiveToast] = useState<{
+    id: string
+    title: string
+    body: string
+    actor: string
+    category: string
+  } | null>(null)
   const [pendingLabCount, setPendingLabCount] = useState<number>(
     () => limsStore.listRequests().filter((r) => r.status === 'pending').length,
   )
@@ -80,6 +100,70 @@ export function PortalLayout({ children }: { children: ReactNode }) {
     requestNumber?: string
   } | null>(null)
   const syncingRef = useRef(false)
+
+  const markNotifRead = useCallback((id: string) => {
+    setReadIds((prev) => {
+      if (prev.includes(id)) return prev
+      const next = [...prev, id].slice(-400)
+      try {
+        window.localStorage.setItem('f2c_read_notifs_v1', JSON.stringify(next))
+      } catch {
+        // Ignore storage errors
+      }
+      return next
+    })
+  }, [])
+
+  const markAllNotifsRead = useCallback(() => {
+    const allIds = [
+      ...activityFeed.map((a) => a.id),
+      ...adminAlerts.map((a) => a.id),
+    ]
+    setReadIds((prev) => {
+      const merged = Array.from(new Set([...prev, ...allIds])).slice(-400)
+      try {
+        window.localStorage.setItem('f2c_read_notifs_v1', JSON.stringify(merged))
+      } catch {
+        // Ignore
+      }
+      return merged
+    })
+    for (const a of adminAlerts) {
+      void apiBridge.markAdminNotificationRead(a.id)
+    }
+    setAdminAlerts([])
+  }, [activityFeed, adminAlerts])
+
+  // Listen for EVERY action logged anywhere in the app -> add to Notification Center + play sound + show live toast
+  useEffect(() => {
+    const onNewAction = (e: Event) => {
+      const entry = (e as CustomEvent<ActivityLogItem>).detail
+      if (!entry) return
+      setActivityFeed((prev) => [entry, ...prev.filter((x) => x.id !== entry.id)].slice(0, 60))
+      if (!isLabAlarmMuted()) {
+        if (entry.severity === 'flag' || entry.severity === 'warning') {
+          playOneShotChime('alert')
+        } else if (entry.action.toLowerCase().includes('signed')) {
+          playOneShotChime('ready')
+        } else {
+          playOneShotChime('success')
+        }
+      }
+      setLiveToast({
+        id: entry.id,
+        title: entry.action,
+        body: entry.summary,
+        actor: entry.actorName,
+        category: entry.category,
+      })
+      window.setTimeout(() => {
+        setLiveToast((curr) => (curr?.id === entry.id ? null : curr))
+      }, 4500)
+    }
+
+    window.addEventListener(NEW_NOTIFICATION_EVENT, onNewAction)
+    return () => window.removeEventListener(NEW_NOTIFICATION_EVENT, onNewAction)
+  }, [])
 
   const isLabOrAdmin =
     user?.role === 'lab_scientist' || user?.role === 'lab_technician' || user?.role === 'admin'
@@ -394,9 +478,39 @@ export function PortalLayout({ children }: { children: ReactNode }) {
   }
 
   const handleReadAdminAlert = async (id: string) => {
+    markNotifRead(id)
     const marked = await apiBridge.markAdminNotificationRead(id)
     if (marked) setAdminAlerts((alerts) => alerts.filter((alert) => alert.id !== id))
   }
+
+  const unifiedNotifications = [
+    ...adminAlerts.map((a) => ({
+      id: a.id,
+      category: a.type === 'high_sale' ? 'pharmacy' : 'inventory',
+      title: a.title,
+      body: a.body,
+      actor: 'Server Alert',
+      createdAt: a.createdAt,
+      isServerAlert: true,
+      unread: !readIds.includes(a.id),
+    })),
+    ...activityFeed.map((a) => ({
+      id: a.id,
+      category: a.category,
+      title: a.action,
+      body: a.summary,
+      actor: a.actorName,
+      createdAt: a.createdAt,
+      isServerAlert: false,
+      unread: !readIds.includes(a.id),
+    })),
+  ]
+
+  const unreadCount = unifiedNotifications.filter((n) => n.unread).length
+  const visibleNotifications =
+    notifFilter === 'unread'
+      ? unifiedNotifications.filter((n) => n.unread)
+      : unifiedNotifications
 
   return (
     <div className={`portal-shell${darkMode ? ' theme-dark' : ''}${themeGlow ? ' theme-glow' : ''}`}>
@@ -544,19 +658,17 @@ export function PortalLayout({ children }: { children: ReactNode }) {
               </button>
             )}
 
-            {user.role === 'admin' && (
-              <button
-                type="button"
-                className="btn-portal-ghost admin-alert-trigger"
-                aria-label={`Admin alerts${adminAlerts.length ? `, ${adminAlerts.length} unread` : ''}`}
-                aria-expanded={showAdminAlerts}
-                onClick={() => setShowAdminAlerts((open) => !open)}
-              >
-                <Bell size={15} />
-                <span>Alerts</span>
-                {adminAlerts.length > 0 && <em>{adminAlerts.length > 99 ? '99+' : adminAlerts.length}</em>}
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn-portal-ghost admin-alert-trigger"
+              aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ''}`}
+              aria-expanded={showNotifDrawer}
+              onClick={() => setShowNotifDrawer((open) => !open)}
+            >
+              {unreadCount > 0 ? <BellRing size={14} /> : <Bell size={14} />}
+              <span>Notifications</span>
+              {unreadCount > 0 && <em>{unreadCount > 99 ? '99+' : unreadCount}</em>}
+            </button>
 
             <button
               type="button"
@@ -654,37 +766,99 @@ export function PortalLayout({ children }: { children: ReactNode }) {
         <main className="portal-content">{children}</main>
       </div>
 
-      {showAdminAlerts && user.role === 'admin' && (
-        <section className="admin-alert-popover" aria-label="Unread admin alerts">
+      {showNotifDrawer && (
+        <section className="admin-alert-popover portal-notif-drawer" aria-label="Notifications">
           <div className="admin-alert-popover-head">
             <div>
-              <strong>Admin alerts</strong>
-              <span>{adminAlerts.length} unread</span>
+              <strong>Activity &amp; Notifications</strong>
+              <span>{unreadCount} unread</span>
             </div>
-            <button type="button" onClick={() => setShowAdminAlerts(false)} aria-label="Close alerts">×</button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {unreadCount > 0 && (
+                <button
+                  type="button"
+                  className="btn-portal-ghost"
+                  onClick={markAllNotifsRead}
+                >
+                  Mark all read
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowNotifDrawer(false)}
+                aria-label="Close notifications"
+              >
+                ×
+              </button>
+            </div>
           </div>
-          {adminAlerts.length === 0 ? (
+
+          <div className="notif-drawer-tabs">
+            <button
+              type="button"
+              className={notifFilter === 'all' ? 'studio-cat-pill active' : 'studio-cat-pill'}
+              onClick={() => setNotifFilter('all')}
+            >
+              All ({unifiedNotifications.length})
+            </button>
+            <button
+              type="button"
+              className={notifFilter === 'unread' ? 'studio-cat-pill active' : 'studio-cat-pill'}
+              onClick={() => setNotifFilter('unread')}
+            >
+              Unread ({unreadCount})
+            </button>
+          </div>
+
+          {visibleNotifications.length === 0 ? (
             <p className="admin-alert-empty">You’re all caught up.</p>
           ) : (
             <div className="admin-alert-list">
-              {adminAlerts.map((alert) => (
+              {visibleNotifications.slice(0, 35).map((item) => (
                 <button
-                  key={alert.id}
+                  key={item.id}
                   type="button"
-                  className="admin-alert-item"
-                  onClick={() => void handleReadAdminAlert(alert.id)}
+                  className={item.unread ? 'admin-alert-item unread' : 'admin-alert-item'}
+                  onClick={() => {
+                    if (item.isServerAlert) void handleReadAdminAlert(item.id)
+                    else markNotifRead(item.id)
+                  }}
                 >
-                  <span className={alert.type === 'high_sale' ? 'admin-alert-type sale' : 'admin-alert-type stock'}>
-                    {alert.type === 'high_sale' ? 'High sale' : 'Stock alert'}
-                  </span>
-                  <strong>{alert.title}</strong>
-                  <span>{alert.body}</span>
-                  <small>{new Date(alert.createdAt).toLocaleString('en-NG')}</small>
+                  <div className="notif-item-top">
+                    <span className="admin-alert-type stock">{item.category.toUpperCase()}</span>
+                    {item.unread && <i className="notif-unread-dot" aria-hidden="true" />}
+                  </div>
+                  <strong>{item.title}</strong>
+                  <span>{item.body}</span>
+                  <small>
+                    {item.actor} ·{' '}
+                    {new Date(item.createdAt).toLocaleTimeString('en-NG', {
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })}
+                  </small>
                 </button>
               ))}
             </div>
           )}
         </section>
+      )}
+
+      {liveToast && (
+        <div
+          className="live-notif-toast"
+          role="status"
+          onClick={() => {
+            setLiveToast(null)
+            setShowNotifDrawer(true)
+          }}
+        >
+          <BellRing size={16} />
+          <div>
+            <strong>{liveToast.title}</strong>
+            <span>{liveToast.body}</span>
+          </div>
+        </div>
       )}
 
       {showSignOutOptions && user.role === 'pharmacist' && (
