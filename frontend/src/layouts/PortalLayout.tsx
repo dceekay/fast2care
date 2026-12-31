@@ -73,6 +73,11 @@ export function PortalLayout({ children }: { children: ReactNode }) {
     () => limsStore.listRequests().filter((r) => r.status === 'pending').length,
   )
   const [alarmMuted, setAlarmMuted] = useState<boolean>(() => isLabAlarmMuted())
+  const [readyAlert, setReadyAlert] = useState<{
+    title: string
+    body: string
+    requestNumber?: string
+  } | null>(null)
   const syncingRef = useRef(false)
 
   const isLabOrAdmin =
@@ -158,6 +163,13 @@ export function PortalLayout({ children }: { children: ReactNode }) {
         } else if (evt.type === 'lab.report.ready') {
           window.dispatchEvent(new Event('f2c:sse-lab-event'))
           playOneShotChime('ready')
+          if (user.role === 'reception' || user.role === 'admin') {
+            setReadyAlert({
+              title: evt.title || 'Test Result Ready!',
+              body: evt.body || 'A signed lab/radiology report is ready for the patient.',
+              requestNumber: evt.requestNumber,
+            })
+          }
           void sendAppNotification({
             title: evt.title || 'Test Result Ready',
             body: evt.body || 'A signed lab/radiology report is ready for the patient.',
@@ -547,6 +559,19 @@ export function PortalLayout({ children }: { children: ReactNode }) {
             <button
               type="button"
               className="btn-portal-ghost topbar-notif-btn"
+              title="Test loud speaker alert sound"
+              onClick={() => {
+                unlockAudioContext()
+                playOneShotChime('ready')
+              }}
+            >
+              <Volume2 size={14} />
+              <span>Test Sound</span>
+            </button>
+
+            <button
+              type="button"
+              className="btn-portal-ghost topbar-notif-btn"
               aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
               onClick={toggleDarkMode}
             >
@@ -586,6 +611,36 @@ export function PortalLayout({ children }: { children: ReactNode }) {
               <Link to="/portal/laboratory" className="btn-create-order" style={{ minHeight: 38, fontSize: 13 }}>
                 Open Lab Queue
               </Link>
+            </div>
+          </div>
+        )}
+
+        {readyAlert && (user.role === 'reception' || user.role === 'admin') && (
+          <div className="lab-ready-banner" role="alert">
+            <div className="lab-alarm-left">
+              <BellRing size={19} />
+              <div>
+                <strong>{readyAlert.title}</strong>
+                <span>{readyAlert.body}</span>
+              </div>
+            </div>
+            <div className="lab-alarm-actions">
+              {readyAlert.requestNumber && (
+                <Link
+                  to={`/verify/lab/${encodeURIComponent(readyAlert.requestNumber)}`}
+                  className="btn-create-order"
+                  style={{ minHeight: 38, fontSize: 13 }}
+                >
+                  View / Print Result
+                </Link>
+              )}
+              <button
+                type="button"
+                className="btn-portal-ghost"
+                onClick={() => setReadyAlert(null)}
+              >
+                Dismiss
+              </button>
             </div>
           </div>
         )}

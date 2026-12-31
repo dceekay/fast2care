@@ -4399,3 +4399,41 @@
     margin: 10px 14px 0;
   }
 }
+
+
+/* Loud Result-Ready Notification Banner for Reception & Admin */
+@keyframes labReadyPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(5, 135, 67, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(5, 135, 67, 0);
+  }
+}
+
+.lab-ready-banner {
+  margin: 14px 24px 0;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: #ecfdf5;
+  border: 1.5px solid #058743;
+  color: #065f46;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  animation: labReadyPulse 1.8s ease-in-out infinite;
+}
+
+.portal-shell.theme-dark .lab-ready-banner {
+  background: rgba(5, 135, 67, 0.22);
+  border-color: #34d399;
+  color: #a7f3d0;
+}
+
+@media (max-width: 640px) {
+  .lab-ready-banner {
+    margin: 10px 14px 0;
+  }
+}

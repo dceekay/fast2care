@@ -196,30 +196,49 @@ export function LaboratoryPage() {
 
   const handleSave = (mode: 'draft' | 'submit_for_approval' | 'approve_and_sign') => {
     if (!user || !activeOrder) return
+    const enteredCount = activeOrder.template.fields.filter((f) => {
+      const v = draftValues[f.key]
+      return v !== undefined && String(v).trim() !== ''
+    }).length
+    const flaggedCount = activeOrder.template.fields.filter((f) => {
+      const level = evaluateFieldValue(draftValues[f.key], f.referenceRange, {
+        low: f.criticalLow,
+        high: f.criticalHigh,
+      }).level
+      return level === 'low' || level === 'high' || level === 'abnormal'
+    }).length
+
     const title =
       mode === 'approve_and_sign'
-        ? 'Are you sure you want to sign & publish this report?'
+        ? 'Are you sure you want to finalize & publish this result?'
         : mode === 'submit_for_approval'
           ? 'Are you sure you want to submit for MLS approval?'
           : 'Are you sure you want to save this draft?'
     const message =
       mode === 'approve_and_sign'
-        ? 'Once signed, the patient can immediately view and verify this final result via their QR code.'
+        ? 'Once finalized, Reception & Admin will get an immediate loud notification, and the patient’s QR code will show this signed result.'
         : mode === 'submit_for_approval'
-          ? 'This will send the readings to the Medical Lab Scientist for final sign-off.'
+          ? 'This will alert the Medical Lab Scientist for final sign-off.'
           : 'Your current readings will be saved as an in-progress draft.'
     setConfirmConfig({
-      tone: mode === 'approve_and_sign' ? 'success' : 'confirm',
+      tone: mode === 'approve_and_sign' ? (flaggedCount > 0 ? 'warning' : 'success') : 'confirm',
       title,
       message,
       details: [
         { label: 'Order Code', value: activeOrder.requestNumber },
         { label: 'Patient', value: activeOrder.patient.fullName },
         { label: 'Test', value: activeOrder.template.name },
+        {
+          label: 'Readings Entered',
+          value: `${enteredCount} of ${activeOrder.template.fields.length} parameter(s)`,
+        },
+        ...(flaggedCount > 0
+          ? [{ label: 'Abnormal / Critical Flags', value: `${flaggedCount} flagged`, highlight: true }]
+          : []),
       ],
       confirmLabel:
         mode === 'approve_and_sign'
-          ? 'Yes, Sign & Publish'
+          ? 'Yes, Finalize & Notify Reception'
           : mode === 'submit_for_approval'
             ? 'Yes, Submit to MLS'
             : 'Yes, Save Draft',
