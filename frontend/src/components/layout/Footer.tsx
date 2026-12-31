@@ -73,14 +73,26 @@ export function Footer() {
               <span>Google Maps</span>
               <Icon name="arrowUpRight" />
             </a>
+            <Link to="/login" className="footer-staff-btn">
+              <Icon name="lock" />
+              <span>Staff Login</span>
+            </Link>
           </div>
         </div>
       </div>
 
       <div className="container footer-bottom-bar">
         <span>&copy; {COPYRIGHT_YEAR} Fast2Care Pharmacy, Laboratory &amp; Diagnostics Center, Kano.</span>
-        <span>
-          Privacy note: Prices and sample results only. We do not collect private medical records on this page.
+        <span className="footer-powered">
+          Powered by{' '}
+          <a
+            href="https://ceekayx.vercel.app/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="footer-ceekayx-link"
+          >
+            CeekayX
+          </a>
         </span>
       </div>
     </footer>

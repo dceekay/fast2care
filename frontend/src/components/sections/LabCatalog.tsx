@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useLanguage } from '../../context/useLanguage'
 import {
   LAB_DEPARTMENTS,
@@ -445,7 +446,12 @@ export function LabCatalog({
 
                     <div className="lab-cell-title">
                       <div className="assay-title-line">
-                        <strong>{test.name}</strong>
+                        <Link
+                          to={`/tests/${encodeURIComponent(test.id)}`}
+                          className="assay-title-link"
+                        >
+                          <strong>{test.name}</strong>
+                        </Link>
                         {test.popular && <span className="popular-tag">Popular</span>}
                       </div>
                       <span className="assay-specimen">{test.specimenNote}</span>

@@ -14,6 +14,7 @@ import { LoginPage } from './pages/LoginPage'
 import { PharmacyPage } from './pages/PharmacyPage'
 import { PortalUsersPage } from './pages/PortalUsersPage'
 import { ReceptionPage } from './pages/ReceptionPage'
+import { TestDetailPage } from './pages/TestDetailPage'
 import { VerifyLabPage } from './pages/VerifyLabPage'
 import { getDefaultPortalRoute, type PermissionKey } from './types/lims'
 
@@ -72,6 +73,7 @@ function App() {
       <AuthProvider>
         <Routes>
           <Route path="/" element={<LandingPage />} />
+          <Route path="/tests/:slug" element={<TestDetailPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/verify/lab/:id" element={<VerifyLabPage />} />
           <Route path="/portal" element={<PortalIndexRedirect />} />
