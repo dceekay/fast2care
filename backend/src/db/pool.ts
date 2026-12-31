@@ -84,9 +84,11 @@ export async function initDatabase(pool: Pool): Promise<void> {
     );
   }
 
-  // Ensure seeded admin has latest permissions including audit.review
-  await pool.query(
-    "UPDATE staff_users SET permissions_json = ? WHERE id = 'usr-admin-01'",
-    [JSON.stringify(DEFAULT_ROLE_PERMISSIONS.admin)],
-  );
+  // Keep seeded staff accounts aligned with strict role permissions
+  for (const s of SEED_STAFF) {
+    await pool.query("UPDATE staff_users SET permissions_json = ? WHERE id = ?", [
+      JSON.stringify(DEFAULT_ROLE_PERMISSIONS[s.role]),
+      s.id,
+    ]);
+  }
 }

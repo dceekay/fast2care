@@ -1,6 +1,10 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PrintDocumentModal } from '../components/portal/PrintDocumentModal'
+import {
+  SweetConfirmModal,
+  type SweetConfirmConfig,
+} from '../components/portal/SweetConfirmModal'
 import { Icon } from '../components/ui/Icon'
 import { useAuth } from '../context/useAuth'
 import { limsStore } from '../services/limsStore'
@@ -28,6 +32,7 @@ export function LaboratoryPage() {
     () => requests[0]?.technicianNote ?? '',
   )
   const [printReport, setPrintReport] = useState<LabRequest | null>(null)
+  const [confirmConfig, setConfirmConfig] = useState<SweetConfirmConfig | null>(null)
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
   const showToast = (type: 'ok' | 'err', text: string) => {
@@ -85,12 +90,27 @@ export function LaboratoryPage() {
 
   const handleMarkCollected = () => {
     if (!user || !activeOrder) return
-    limsStore.markSampleCollected(activeOrder.id, user)
-    refreshAndSelect(activeOrder.id)
-    showToast('ok', `Sample marked collected for ${activeOrder.requestNumber}.`)
+    setConfirmConfig({
+      tone: 'confirm',
+      title: 'Are you sure the sample has been collected?',
+      message: 'This will update the patient’s live QR status to "Sample Taken".',
+      details: [
+        { label: 'Order Code', value: activeOrder.requestNumber },
+        { label: 'Patient', value: activeOrder.patient.fullName },
+        { label: 'Test', value: activeOrder.template.name },
+      ],
+      confirmLabel: 'Yes, Mark Sample Taken',
+      cancelLabel: 'Go Back',
+      onConfirm: () => {
+        limsStore.markSampleCollected(activeOrder.id, user)
+        setConfirmConfig(null)
+        refreshAndSelect(activeOrder.id)
+        showToast('ok', `Sample marked collected for ${activeOrder.requestNumber}.`)
+      },
+    })
   }
 
-  const handleSave = (mode: 'draft' | 'submit_for_approval' | 'approve_and_sign') => {
+  const executeSave = (mode: 'draft' | 'submit_for_approval' | 'approve_and_sign') => {
     if (!user || !activeOrder) return
     try {
       const updated = limsStore.saveLabResults({
@@ -101,6 +121,7 @@ export function LaboratoryPage() {
         mode,
         actor: user,
       })
+      setConfirmConfig(null)
       refreshAndSelect(updated.id)
       const label =
         mode === 'approve_and_sign'
@@ -110,8 +131,43 @@ export function LaboratoryPage() {
             : `Draft saved locally for ${updated.requestNumber}.`
       showToast('ok', label)
     } catch (err) {
+      setConfirmConfig(null)
       showToast('err', err instanceof Error ? err.message : 'Unable to save results.')
     }
+  }
+
+  const handleSave = (mode: 'draft' | 'submit_for_approval' | 'approve_and_sign') => {
+    if (!user || !activeOrder) return
+    const title =
+      mode === 'approve_and_sign'
+        ? 'Are you sure you want to sign & publish this report?'
+        : mode === 'submit_for_approval'
+          ? 'Are you sure you want to submit for MLS approval?'
+          : 'Are you sure you want to save this draft?'
+    const message =
+      mode === 'approve_and_sign'
+        ? 'Once signed, the patient can immediately view and verify this final result via their QR code.'
+        : mode === 'submit_for_approval'
+          ? 'This will send the readings to the Medical Lab Scientist for final sign-off.'
+          : 'Your current readings will be saved as an in-progress draft.'
+    setConfirmConfig({
+      tone: mode === 'approve_and_sign' ? 'success' : 'confirm',
+      title,
+      message,
+      details: [
+        { label: 'Order Code', value: activeOrder.requestNumber },
+        { label: 'Patient', value: activeOrder.patient.fullName },
+        { label: 'Test', value: activeOrder.template.name },
+      ],
+      confirmLabel:
+        mode === 'approve_and_sign'
+          ? 'Yes, Sign & Publish'
+          : mode === 'submit_for_approval'
+            ? 'Yes, Submit to MLS'
+            : 'Yes, Save Draft',
+      cancelLabel: 'Review Readings',
+      onConfirm: () => executeSave(mode),
+    })
   }
 
   return (
@@ -371,6 +427,8 @@ export function LaboratoryPage() {
           onClose={() => setPrintReport(null)}
         />
       )}
+
+      <SweetConfirmModal config={confirmConfig} onClose={() => setConfirmConfig(null)} />
     </div>
   )
 }

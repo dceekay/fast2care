@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  SweetConfirmModal,
+  type SweetConfirmConfig,
+} from '../components/portal/SweetConfirmModal'
 import { Icon } from '../components/ui/Icon'
 import { useAuth } from '../context/useAuth'
 import { formatNaira } from '../data/labTests'
@@ -46,6 +50,7 @@ export function AuditorPage() {
   const [physicalCountByMed, setPhysicalCountByMed] = useState<Record<string, string>>({})
   const [logCategory, setLogCategory] = useState<'all' | ActivityCategory>('all')
   const [search, setSearch] = useState('')
+  const [confirmConfig, setConfirmConfig] = useState<SweetConfirmConfig | null>(null)
   const [toast, setToast] = useState<string | null>(null)
 
   const showToast = useCallback((msg: string) => {
@@ -168,20 +173,45 @@ export function AuditorPage() {
   const handleVerdictTx = (tx: UnifiedTransaction, status: 'verified' | 'flagged') => {
     if (!user) return
     const note = (noteByKey[tx.key] ?? '').trim()
-    limsStore.saveAuditVerdict({
-      targetType: tx.targetType,
-      targetId: tx.targetId,
-      targetLabel: `${tx.refCode} (${formatNaira(tx.amountNgn)})`,
-      status,
-      note: note || (status === 'verified' ? 'Confirmed genuine against cash/POS slip.' : 'Discrepancy flagged for Admin review.'),
-      actor: user,
+    setConfirmConfig({
+      tone: status === 'flagged' ? 'danger' : 'success',
+      title:
+        status === 'flagged'
+          ? 'Are you sure you want to flag this transaction?'
+          : 'Are you sure this transaction is genuine?',
+      message:
+        status === 'flagged'
+          ? 'Flagging sends an immediate discrepancy alert to the Admin Dashboard.'
+          : 'This will mark the record as verified authentic in the audit ledger.',
+      details: [
+        { label: 'Reference', value: tx.refCode },
+        { label: 'Amount', value: formatNaira(tx.amountNgn), highlight: true },
+        { label: 'Recorded By', value: tx.staffName },
+      ],
+      confirmLabel: status === 'flagged' ? 'Yes, Flag Discrepancy' : 'Yes, Confirm Real',
+      cancelLabel: 'Cancel',
+      onConfirm: () => {
+        limsStore.saveAuditVerdict({
+          targetType: tx.targetType,
+          targetId: tx.targetId,
+          targetLabel: `${tx.refCode} (${formatNaira(tx.amountNgn)})`,
+          status,
+          note:
+            note ||
+            (status === 'verified'
+              ? 'Confirmed genuine against cash/POS slip.'
+              : 'Discrepancy flagged for Admin review.'),
+          actor: user,
+        })
+        setConfirmConfig(null)
+        refreshSyncStores()
+        showToast(
+          status === 'verified'
+            ? `Confirmed ${tx.refCode} as genuine.`
+            : `Flagged ${tx.refCode} — alert sent to Admin Dashboard.`,
+        )
+      },
     })
-    refreshSyncStores()
-    showToast(
-      status === 'verified'
-        ? `Confirmed ${tx.refCode} as genuine.`
-        : `Flagged ${tx.refCode} — alert sent to Admin Dashboard.`,
-    )
   }
 
   const handleVerdictStock = (med: PharmacyMedicine, status: 'verified' | 'flagged') => {
@@ -194,22 +224,40 @@ export function AuditorPage() {
         ? `Physical shelf count (${physical}) matches system stock (${med.stockQty}).`
         : `Physical shelf count (${physical}) vs system (${med.stockQty}) -> variance ${variance > 0 ? `+${variance}` : variance}.`
 
-    limsStore.saveAuditVerdict({
-      targetType: 'inventory_stock',
-      targetId: med.id,
-      targetLabel: `${med.name} (${med.sku})`,
-      status,
-      note: autoNote,
-      expectedQty: med.stockQty,
-      countedQty: physical,
-      actor: user,
+    setConfirmConfig({
+      tone: status === 'flagged' ? 'danger' : 'success',
+      title:
+        status === 'flagged'
+          ? 'Are you sure you want to flag this stock variance?'
+          : 'Are you sure you want to confirm this shelf count?',
+      message: autoNote,
+      details: [
+        { label: 'Medicine', value: med.name },
+        { label: 'System Stock', value: `${med.stockQty}` },
+        { label: 'Physical Count', value: `${physical}`, highlight: true },
+      ],
+      confirmLabel: status === 'flagged' ? 'Yes, Flag Variance' : 'Yes, Verify Count',
+      cancelLabel: 'Cancel',
+      onConfirm: () => {
+        limsStore.saveAuditVerdict({
+          targetType: 'inventory_stock',
+          targetId: med.id,
+          targetLabel: `${med.name} (${med.sku})`,
+          status,
+          note: autoNote,
+          expectedQty: med.stockQty,
+          countedQty: physical,
+          actor: user,
+        })
+        setConfirmConfig(null)
+        refreshSyncStores()
+        showToast(
+          status === 'verified'
+            ? `Stock verified for ${med.name}.`
+            : `Stock variance flagged for ${med.name} (${variance > 0 ? `+${variance}` : variance}).`,
+        )
+      },
     })
-    refreshSyncStores()
-    showToast(
-      status === 'verified'
-        ? `Stock verified for ${med.name}.`
-        : `Stock variance flagged for ${med.name} (${variance > 0 ? `+${variance}` : variance}).`,
-    )
   }
 
   return (
@@ -510,6 +558,7 @@ export function AuditorPage() {
           </div>
         </div>
       )}
+      <SweetConfirmModal config={confirmConfig} onClose={() => setConfirmConfig(null)} />
     </div>
   )
 }

@@ -29,6 +29,7 @@ export function ReceptionPage() {
 
   // Step 2: Order state
   const [testSearch, setTestSearch] = useState('')
+  const [selectedCategory, setSelectedCategory] = useState<string>('All')
   const [selectedTplIds, setSelectedTplIds] = useState<string[]>([])
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash')
   const [discountNgn, setDiscountNgn] = useState('0')
@@ -38,16 +39,23 @@ export function ReceptionPage() {
   const [confirmConfig, setConfirmConfig] = useState<SweetConfirmConfig | null>(null)
   const [toast, setToast] = useState<string | null>(null)
 
+  const templateCategories = useMemo(() => {
+    const cats = Array.from(new Set(templates.map((t) => t.category)))
+    return ['All', ...cats]
+  }, [templates])
+
   const filteredTemplates = useMemo(() => {
     const q = testSearch.trim().toLowerCase()
-    if (!q) return templates.slice(0, 14)
-    return templates.filter(
-      (t) =>
+    return templates.filter((t) => {
+      if (selectedCategory !== 'All' && t.category !== selectedCategory) return false
+      if (!q) return true
+      return (
         t.name.toLowerCase().includes(q) ||
         t.code.toLowerCase().includes(q) ||
-        t.category.toLowerCase().includes(q),
-    )
-  }, [templates, testSearch])
+        t.category.toLowerCase().includes(q)
+      )
+    })
+  }, [templates, testSearch, selectedCategory])
 
   const selectedTemplates = useMemo(
     () => templates.filter((t) => selectedTplIds.includes(t.id)),
@@ -259,16 +267,29 @@ export function ReceptionPage() {
 
         {/* Right: Step 2 Select Tests, Discount & Billing */}
         <div className="portal-card">
-          <h2>2. Select Lab Tests &amp; Payment</h2>
+          <h2>2. Select Lab &amp; Radiology Tests ({filteredTemplates.length})</h2>
 
-          <div className="studio-search-box" style={{ marginBottom: 12 }}>
+          <div className="studio-search-box" style={{ marginBottom: 10 }}>
             <Icon name="search" />
             <input
               type="search"
-              placeholder="Search tests (FBC, Malaria, Genotype, Sugar, LFT)…"
+              placeholder="Search any lab or radiology test (FBC, Ultrasound, X-Ray, ECG, Malaria)…"
               value={testSearch}
               onChange={(e) => setTestSearch(e.target.value)}
             />
+          </div>
+
+          <div className="studio-cat-pills" style={{ marginBottom: 12 }}>
+            {templateCategories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                className={selectedCategory === cat ? 'studio-cat-pill active' : 'studio-cat-pill'}
+                onClick={() => setSelectedCategory(cat)}
+              >
+                {cat}
+              </button>
+            ))}
           </div>
 
           <div className="reception-test-picker">
@@ -284,7 +305,7 @@ export function ReceptionPage() {
                   <div>
                     <strong>{tpl.name}</strong>
                     <span className="mono-num">
-                      {tpl.code} · {tpl.turnaroundTime}
+                      {tpl.code} · {tpl.category} · {tpl.turnaroundTime}
                     </span>
                   </div>
                   <span className="mono-num pick-price">{formatNaira(tpl.priceNgn)}</span>
@@ -325,10 +346,17 @@ export function ReceptionPage() {
               <div>
                 <span>{selectedTemplates.length} test(s) selected</span>
                 <strong className="mono-num">{formatNaira(netTotal)}</strong>
+                {(selectedTemplates.length === 0 || !fullName.trim()) && (
+                  <small className="reception-ready-hint">
+                    {!fullName.trim()
+                      ? 'Enter patient name on the left to continue'
+                      : 'Tap at least 1 test above to enable checkout'}
+                  </small>
+                )}
               </div>
               <button
                 type="submit"
-                className="btn-login-submit inline"
+                className="btn-create-order"
                 disabled={selectedTemplates.length === 0 || !fullName.trim()}
               >
                 <Icon name="qr" />

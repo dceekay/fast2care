@@ -4213,3 +4213,58 @@
     margin-bottom: 6px !important;
   }
 }
+
+
+/* High-Visibility Reception Create Order Button & Taller Template Picker */
+.reception-test-picker {
+  max-height: 360px;
+}
+
+.reception-ready-hint {
+  display: block;
+  margin-top: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #b45309;
+}
+
+.portal-shell.theme-dark .reception-ready-hint {
+  color: #fbbf24;
+}
+
+.btn-create-order {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 22px;
+  border-radius: 13px;
+  border: 0;
+  background: linear-gradient(135deg, #058743 0%, #047857 100%);
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  box-shadow: 0 12px 24px -10px rgba(5, 135, 67, 0.55);
+  cursor: pointer;
+  transition: transform 140ms ease, filter 140ms ease;
+}
+
+.btn-create-order svg {
+  width: 18px;
+  height: 18px;
+}
+
+.btn-create-order:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+}
+
+.btn-create-order:disabled {
+  background: #64748b;
+  color: #f8fafc;
+  opacity: 0.78;
+  box-shadow: none;
+  cursor: not-allowed;
+}

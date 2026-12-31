@@ -35,11 +35,11 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<StaffRole, PermissionKey[]> = {
     "audit.review",
     "users.manage",
   ],
-  reception: ["reception.read", "reception.create", "lab.read", "lab.create"],
-  lab_scientist: ["reception.read", "lab.read", "lab.result", "lab.approve", "lab.templates"],
-  lab_technician: ["reception.read", "lab.read", "lab.result"],
-  pharmacist: ["reception.read", "lab.read", "pharmacy.read", "pharmacy.dispense"],
-  auditor: ["reception.read", "lab.read", "pharmacy.read", "audit.review"],
+  reception: ["reception.read", "reception.create", "lab.create"],
+  lab_scientist: ["lab.read", "lab.result", "lab.approve", "lab.templates"],
+  lab_technician: ["lab.read", "lab.result"],
+  pharmacist: ["pharmacy.read", "pharmacy.dispense"],
+  auditor: ["audit.review"],
 };
 
 export interface AuthTokenPayload {

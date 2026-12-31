@@ -138,18 +138,24 @@ function readStoredUsers(): StoredUserRecord[] {
     if (raw) {
       const parsed = JSON.parse(raw) as StoredUserRecord[]
       if (Array.isArray(parsed) && parsed.length > 0) {
-        // Ensure newly added auditor role & admin audit.review perm exist in older local sessions
+        // Sync default seeded staff accounts so strict RBAC updates apply automatically
         let changed = false
         for (const seed of SEED_USERS) {
-          if (!parsed.some((u) => u.username === seed.username)) {
+          const existing = parsed.find((u) => u.username === seed.username)
+          if (!existing) {
             parsed.push({ ...seed, permissions: [...seed.permissions] })
             changed = true
+          } else if (existing.id === seed.id) {
+            const expected = DEFAULT_ROLE_PERMISSIONS[existing.role]
+            if (
+              expected &&
+              JSON.stringify([...existing.permissions].sort()) !==
+                JSON.stringify([...expected].sort())
+            ) {
+              existing.permissions = [...expected]
+              changed = true
+            }
           }
-        }
-        const adminRow = parsed.find((u) => u.role === 'admin')
-        if (adminRow && !adminRow.permissions.includes('audit.review')) {
-          adminRow.permissions.push('audit.review')
-          changed = true
         }
         if (changed) writeStoredUsers(parsed)
         return parsed
