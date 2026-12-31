@@ -1628,7 +1628,7 @@ export function PharmacyPage() {
           <div className="studio-modal print-doc-modal">
             <div className="studio-modal-head no-print">
               <div>
-                <span className="portal-kicker">1-PAGE PHARMACY RECEIPT</span>
+                <span className="portal-kicker">PHARMACY RECEIPT</span>
                 <h2>{receiptSale.receiptNo}</h2>
               </div>
               <div className="studio-top-actions">

@@ -308,31 +308,35 @@ export function ReceptionPage() {
 
   return (
     <div className="portal-page">
-      <div className="portal-page-header studio-header-row">
-        <div>
-          <p className="portal-kicker">RECEPTION DESK · FAST 2-STEP CHECK-IN</p>
-          <h1>Reception Orders &amp; QR Receipts</h1>
-          <p className="portal-sub">
-            Take new single or batch lab/radiology orders, track live stages, print 1-page QR
-            results or receipts, and share directly on WhatsApp.
+      <div className="rx-hero-banner rec-hero-banner">
+        <div className="rx-hero-left">
+          <div className="rx-live-status-row">
+            <span className="rx-sync-chip mono-num">{stageCounts.pending} Pending</span>
+            <span className="rx-sync-chip mono-num">{stageCounts.collected + stageCounts.approval} In Lab</span>
+            <span className="rx-conn-badge online">{stageCounts.completed} Ready</span>
+          </div>
+          <h1>Reception Desk</h1>
+          <p>
+            Register walk-in patients, create single or batch test orders, print results and
+            receipts, or share links on WhatsApp.
           </p>
         </div>
 
-        <div className="studio-top-actions">
+        <div className="rx-hero-actions">
           <button
             type="button"
-            className="btn-create-order"
-            onClick={handleStartNewTest}
+            className="rx-hero-btn glass"
+            onClick={() => setShowOrderForm((prev) => !prev)}
           >
-            <Icon name="plus" />
-            <span>Take New Test / Batch</span>
+            <span>{showOrderForm ? 'Hide Form' : 'Show Form'}</span>
           </button>
           <button
             type="button"
-            className="btn-portal-ghost"
-            onClick={() => setShowOrderForm((prev) => !prev)}
+            className="rx-hero-btn primary"
+            onClick={handleStartNewTest}
           >
-            {showOrderForm ? 'Hide Order Form' : 'Show Order Form'}
+            <Icon name="plus" />
+            <span>New Test / Batch</span>
           </button>
         </div>
       </div>
@@ -571,14 +575,13 @@ export function ReceptionPage() {
       </form>
       )}
 
-      {/* Reception Orders Queue with Stage Filters, Direct 1-Page Result Print, Receipt & WhatsApp */}
-      <div className="portal-card" style={{ marginTop: 20 }}>
+      {/* Reception Orders Queue */}
+      <div className="portal-card rec-orders-card" style={{ marginTop: 20 }}>
         <div className="studio-header-row" style={{ marginBottom: 14 }}>
           <div>
             <h2 style={{ margin: 0 }}>Test &amp; Scan Orders ({filteredOrders.length})</h2>
             <span className="portal-sub">
-              Filter by stage — print completed 1-page QR reports, reprint receipts, or send on
-              WhatsApp.
+              Filter by stage to track samples, print results or receipts, and notify patients.
             </span>
           </div>
           <div className="studio-search-box" style={{ minWidth: 240 }}>
@@ -592,7 +595,7 @@ export function ReceptionPage() {
           </div>
         </div>
 
-        <div className="studio-cat-pills" style={{ marginBottom: 14 }}>
+        <div className="studio-cat-pills" style={{ marginBottom: 16 }}>
           {(
             [
               ['all', `All (${stageCounts.all})`],
@@ -618,8 +621,8 @@ export function ReceptionPage() {
         ) : (
           <div className="queue-list">
             {filteredOrders.slice(0, 40).map((req) => (
-              <div key={req.id} className="queue-row">
-                <div>
+              <div key={req.id} className="queue-row rec-order-row">
+                <div className="rec-order-info">
                   <div className="queue-top-tags">
                     <span className="mono-num studio-code">{req.requestNumber}</span>
                     <span className={`req-status-pill st-${req.status}`}>
@@ -638,21 +641,20 @@ export function ReceptionPage() {
                   </span>
                 </div>
 
-                <div className="studio-card-actions" style={{ flexWrap: 'wrap' }}>
+                <div className="rec-row-actions">
                   {req.status === 'completed' && (
                     <button
                       type="button"
-                      className="btn-create-order"
-                      style={{ minHeight: 36, padding: '0 13px', fontSize: 12.5 }}
+                      className="rec-btn-result"
                       onClick={() => setPrintModal({ mode: 'report', requests: [req] })}
                     >
                       <Icon name="qr" />
-                      <span>Print 1-Page Result</span>
+                      <span>Print Result</span>
                     </button>
                   )}
                   <button
                     type="button"
-                    className="btn-portal-ghost"
+                    className="rec-btn-receipt"
                     onClick={() => setPrintModal({ mode: 'receipt', requests: [req] })}
                   >
                     Print Receipt
@@ -661,11 +663,11 @@ export function ReceptionPage() {
                     href={buildPatientWhatsappUrl(req)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="btn-portal-ghost accent"
-                    style={{ textDecoration: 'none' }}
+                    className="rec-btn-wa-icon"
+                    title={`Share with ${req.patient.fullName} on WhatsApp`}
+                    aria-label={`Share ${req.requestNumber} on WhatsApp`}
                   >
                     <Icon name="whatsapp" />
-                    <span>WhatsApp</span>
                   </a>
                 </div>
               </div>

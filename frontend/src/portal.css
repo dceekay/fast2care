@@ -4437,3 +4437,123 @@
     margin: 10px 14px 0;
   }
 }
+
+
+/* ==========================================================================
+   Polished Reception Desk UI/UX — Compact Action Toolbar & Small WhatsApp Icon
+   ========================================================================== */
+
+.rec-hero-banner .rx-hero-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.rec-order-row {
+  padding: 14px 16px;
+  border-radius: 14px;
+  transition: border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease;
+}
+
+.rec-order-row:hover {
+  border-color: rgba(30, 40, 109, 0.22);
+  box-shadow: 0 10px 24px -20px rgba(15, 22, 59, 0.25);
+}
+
+.rec-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rec-btn-result {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 13px;
+  border-radius: 10px;
+  border: 0;
+  background: linear-gradient(135deg, #058743 0%, #047857 100%);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 700;
+  box-shadow: 0 8px 18px -10px rgba(5, 135, 67, 0.55);
+  cursor: pointer;
+  transition: transform 140ms ease, filter 140ms ease;
+}
+
+.rec-btn-result svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.rec-btn-result:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+}
+
+.rec-btn-receipt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(30, 40, 109, 0.16);
+  background: #ffffff;
+  color: var(--brand-navy-deep);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.rec-btn-receipt:hover {
+  border-color: var(--brand-navy);
+  background: #f8fafc;
+}
+
+.rec-btn-wa-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #ecfdf5;
+  border: 1px solid rgba(5, 135, 67, 0.28);
+  color: #058743;
+  text-decoration: none;
+  flex-shrink: 0;
+  transition: transform 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.rec-btn-wa-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.rec-btn-wa-icon:hover {
+  transform: translateY(-1px);
+  background: #058743;
+  border-color: #058743;
+  color: #ffffff;
+}
+
+.portal-shell.theme-dark .rec-btn-receipt {
+  background: #0f172a;
+  border-color: rgba(148, 163, 184, 0.25);
+  color: #f8fafc;
+}
+
+.portal-shell.theme-dark .rec-btn-wa-icon {
+  background: rgba(5, 135, 67, 0.2);
+  border-color: rgba(52, 211, 153, 0.35);
+  color: #34d399;
+}
+
+.portal-shell.theme-dark .rec-btn-wa-icon:hover {
+  background: #058743;
+  color: #ffffff;
+}

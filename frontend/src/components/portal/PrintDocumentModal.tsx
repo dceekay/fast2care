@@ -78,9 +78,7 @@ export function PrintDocumentModal({ mode, requests, onClose }: PrintDocumentMod
         <div className="studio-modal-head no-print">
           <div>
             <span className="portal-kicker">
-              {mode === 'report'
-                ? 'OFFICIAL 1-PAGE LAB REPORT'
-                : '1-PAGE PATIENT QR RECEIPT SLIP'}
+              {mode === 'report' ? 'OFFICIAL LAB REPORT' : 'PATIENT QR RECEIPT'}
             </span>
             <h2>
               {primary.requestNumber} · {primary.patient.fullName}

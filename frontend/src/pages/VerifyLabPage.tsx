@@ -144,7 +144,7 @@ export function VerifyLabPage() {
               className="btn-login-submit inline"
               onClick={() => window.print()}
             >
-              <span>Print / Save 1-Page PDF</span>
+              <span>Print Result</span>
             </button>
           )}
         </div>
