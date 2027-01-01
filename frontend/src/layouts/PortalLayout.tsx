@@ -23,7 +23,28 @@ import {
   stopContinuousLabAlarm,
   unlockAudioContext,
 } from '../services/soundAlert'
-import { ROLE_LABELS, type ActivityLogItem, type PermissionKey } from '../types/lims'
+import { ROLE_LABELS, type ActivityLogItem, type PermissionKey, type StaffRole } from '../types/lims'
+
+function isNotificationRelevantForRole(role: StaffRole, category: string): boolean {
+  if (role === 'admin') return true
+  if (category === 'auth' || category === 'staff' || category === 'users') return false
+  if (role === 'reception' || role === 'lab_scientist' || role === 'lab_technician') {
+    return category === 'lab' || category === 'pricing'
+  }
+  if (role === 'pharmacist') {
+    return category === 'pharmacy' || category === 'inventory'
+  }
+  if (role === 'auditor') {
+    return (
+      category === 'pharmacy' ||
+      category === 'lab' ||
+      category === 'inventory' ||
+      category === 'pricing' ||
+      category === 'audit'
+    )
+  }
+  return false
+}
 
 type PortalNavItem = {
   to: string
@@ -131,18 +152,24 @@ export function PortalLayout({ children }: { children: ReactNode }) {
       }
       return merged
     })
-    for (const a of adminAlerts) {
-      void apiBridge.markAdminNotificationRead(a.id)
+    if (adminAlerts.length > 0) {
+      for (const a of adminAlerts) {
+        void apiBridge.markAdminNotificationRead(a.id)
+      }
+      setAdminAlerts([])
     }
-    setAdminAlerts([])
   }, [activityFeed, adminAlerts])
 
-  // Listen for EVERY action logged anywhere in the app -> add to Notification Center + play sound + show live toast
+  // Listen for actions relevant to this user's role -> add to Notification Center + play sound + show live toast
   useEffect(() => {
+    const role = user?.role
+    if (!role) return
     const onNewAction = (e: Event) => {
       const entry = (e as CustomEvent<ActivityLogItem>).detail
       if (!entry) return
       setActivityFeed((prev) => [entry, ...prev.filter((x) => x.id !== entry.id)].slice(0, 60))
+      if (!isNotificationRelevantForRole(role, entry.category)) return
+
       if (!isLabAlarmMuted()) {
         if (entry.severity === 'flag' || entry.severity === 'warning') {
           playOneShotChime('alert')
@@ -172,7 +199,7 @@ export function PortalLayout({ children }: { children: ReactNode }) {
       window.removeEventListener(NEW_NOTIFICATION_EVENT, onNewAction)
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current)
     }
-  }, [])
+  }, [user?.role])
 
   const isLabOrAdmin =
     user?.role === 'lab_scientist' || user?.role === 'lab_technician' || user?.role === 'admin'
@@ -497,19 +524,26 @@ export function PortalLayout({ children }: { children: ReactNode }) {
 
   const readIdSet = useMemo(() => new Set(readIds), [readIds])
 
-  const unifiedNotifications = useMemo(
-    () => [
-      ...adminAlerts.map((a) => ({
-        id: a.id,
-        category: a.type === 'high_sale' ? 'pharmacy' : 'inventory',
-        title: a.title,
-        body: a.body,
-        actor: 'Server Alert',
-        createdAt: a.createdAt,
-        isServerAlert: true,
-        unread: !readIdSet.has(a.id),
-      })),
-      ...activityFeed.map((a) => ({
+  const unifiedNotifications = useMemo(() => {
+    const role = user?.role
+    if (!role) return []
+    const serverItems =
+      role === 'admin'
+        ? adminAlerts.map((a) => ({
+            id: a.id,
+            category: a.type === 'high_sale' ? 'pharmacy' : 'inventory',
+            title: a.title,
+            body: a.body,
+            actor: 'Server Alert',
+            createdAt: a.createdAt,
+            isServerAlert: true,
+            unread: !readIdSet.has(a.id),
+          }))
+        : []
+
+    const localItems = activityFeed
+      .filter((a) => isNotificationRelevantForRole(role, a.category))
+      .map((a) => ({
         id: a.id,
         category: a.category,
         title: a.action,
@@ -518,10 +552,10 @@ export function PortalLayout({ children }: { children: ReactNode }) {
         createdAt: a.createdAt,
         isServerAlert: false,
         unread: !readIdSet.has(a.id),
-      })),
-    ],
-    [adminAlerts, activityFeed, readIdSet],
-  )
+      }))
+
+    return [...serverItems, ...localItems]
+  }, [adminAlerts, activityFeed, readIdSet, user?.role])
 
   const unreadCount = useMemo(
     () => unifiedNotifications.reduce((acc, n) => acc + (n.unread ? 1 : 0), 0),
@@ -798,11 +832,11 @@ export function PortalLayout({ children }: { children: ReactNode }) {
               <strong>Activity &amp; Notifications</strong>
               <span>{unreadCount} unread</span>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div className="notif-head-actions">
               {unreadCount > 0 && (
                 <button
                   type="button"
-                  className="btn-portal-ghost"
+                  className="notif-mark-all-btn"
                   onClick={markAllNotifsRead}
                 >
                   Mark all read
@@ -810,6 +844,7 @@ export function PortalLayout({ children }: { children: ReactNode }) {
               )}
               <button
                 type="button"
+                className="notif-close-btn"
                 onClick={() => setShowNotifDrawer(false)}
                 aria-label="Close notifications"
               >
