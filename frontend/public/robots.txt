@@ -1,5 +1,7 @@
 User-agent: *
 Allow: /
 Disallow: /portal/
+Disallow: /login
+Disallow: /verify/
 
 Sitemap: https://fast2care.vercel.app/sitemap.xml

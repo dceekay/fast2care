@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from "express";
+import { rateLimit } from "express-rate-limit";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
 import { z } from "zod";
@@ -389,16 +390,68 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
       next();
     };
 
-  // --- AUTH ---
-  router.post("/auth/login", async (req, res, next) => {
+  // --- AUTH (Anti-Bot + Strict Rate Limiting + Brute-Force Lockout) ---
+  const loginRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 15,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    message: { error: "Too many sign-in attempts from this network. Please wait 15 minutes." },
+  });
+
+  const failedLogins = new Map<string, { count: number; lockedUntil: number }>();
+
+  router.post("/auth/login", loginRateLimiter, async (req, res, next) => {
     try {
       const body = z
         .object({
-          username: z.string().min(1),
-          password: z.string().min(1),
+          username: z.string().min(1).max(80),
+          password: z.string().min(1).max(160),
           rememberMe: z.boolean().optional().default(true),
+          botCheck: z
+            .object({
+              honeypot: z.string().optional(),
+              elapsedMs: z.number().optional(),
+              humanVerified: z.boolean().optional(),
+            })
+            .optional(),
         })
         .parse(req.body);
+
+      const clientIp = req.ip || req.socket.remoteAddress || "unknown";
+      const cleanUser = body.username.trim().toLowerCase();
+      const lockKey = `${clientIp}:${cleanUser}`;
+      const now = Date.now();
+
+      // 1. Server-side honeypot & rapid automated POST detection
+      const botTrap =
+        (body.botCheck?.honeypot && body.botCheck.honeypot.trim().length > 0) ||
+        (typeof body.botCheck?.elapsedMs === "number" && body.botCheck.elapsedMs < 400);
+      if (botTrap) {
+        await pool
+          .query(
+            `INSERT INTO audit_logs (id, category, severity, actor_name, actor_role, action, summary)
+             VALUES (?, 'auth', 'flag', ?, 'unknown', 'Automated Bot Blocked', ?)`,
+            [
+              `act-${randomUUID()}`,
+              cleanUser || "Unknown Bot",
+              `Blocked automated sign-in attempt from ${clientIp} (honeypot/timing check).`,
+            ],
+          )
+          .catch(() => {});
+        res.status(403).json({ error: "Automated sign-in attempt blocked by security policy." });
+        return;
+      }
+
+      // 2. Brute-force lockout check
+      const prior = failedLogins.get(lockKey);
+      if (prior && prior.lockedUntil > now) {
+        const waitSec = Math.ceil((prior.lockedUntil - now) / 1000);
+        res.status(429).json({
+          error: `Account temporarily locked due to multiple failed sign-in attempts. Try again in ${waitSec}s.`,
+        });
+        return;
+      }
 
       const [rows] = await pool.query<RowDataPacket[]>(
         "SELECT * FROM staff_users WHERE LOWER(username) = LOWER(?) LIMIT 1",
@@ -406,6 +459,22 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
       );
       const row = rows[0];
       if (!row || !verifyPassword(body.password, String(row.password_hash))) {
+        const nextCount = (prior?.count ?? 0) + 1;
+        const lockedUntil = nextCount >= 5 ? now + 5 * 60 * 1000 : 0;
+        failedLogins.set(lockKey, { count: nextCount, lockedUntil });
+        if (lockedUntil > 0) {
+          await pool
+            .query(
+              `INSERT INTO audit_logs (id, category, severity, actor_name, actor_role, action, summary)
+               VALUES (?, 'auth', 'flag', ?, 'unknown', 'Brute-Force Attempt Blocked', ?)`,
+              [
+                `act-${randomUUID()}`,
+                cleanUser,
+                `5 consecutive failed login attempts for @${cleanUser} from ${clientIp}. Locked for 5 minutes.`,
+              ],
+            )
+            .catch(() => {});
+        }
         res.status(401).json({ error: "Incorrect username or password." });
         return;
       }
@@ -413,6 +482,7 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
         res.status(403).json({ error: "This staff account is disabled." });
         return;
       }
+      failedLogins.delete(lockKey);
       const user = mapUserRow(row);
       await pool.query(
         `INSERT INTO audit_logs (id, category, severity, actor_name, actor_role, action, summary)

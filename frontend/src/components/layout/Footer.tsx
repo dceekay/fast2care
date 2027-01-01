@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { SITE_INFO } from '../../data/siteInfo'
 import { Icon } from '../ui/Icon'
+import { StatutoryWarning } from '../ui/StatutoryWarning'
 import { Brand } from './Brand'
 
 const COPYRIGHT_YEAR = new Date().getFullYear()
@@ -79,6 +80,10 @@ export function Footer() {
             </Link>
           </div>
         </div>
+      </div>
+
+      <div className="container footer-statutory-wrap">
+        <StatutoryWarning variant="dark" compact />
       </div>
 
       <div className="container footer-bottom-bar">

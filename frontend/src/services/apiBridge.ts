@@ -55,12 +55,17 @@ export const apiBridge = {
     }
   },
 
-  async loginBackend(username: string, password: string, activitySince = Date.now() - 30_000): Promise<string | null> {
+  async loginBackend(
+    username: string,
+    password: string,
+    activitySince = Date.now() - 30_000,
+    botCheck?: { honeypot?: string; elapsedMs?: number; humanVerified?: boolean },
+  ): Promise<string | null> {
     try {
       const res = await fetch(`${API_BASE}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password, rememberMe: true }),
+        body: JSON.stringify({ username, password, rememberMe: true, botCheck }),
       })
       if (!res.ok) return null
       const data = (await res.json()) as { token?: string; pharmacyShift?: PharmacyShift | null }

@@ -45,8 +45,16 @@ export function createApp(config: AppConfig, pool?: Pool) {
     }),
   );
   app.use(express.json({ limit: "10mb", strict: true }));
-  app.use("/api", (_request, response, next) => {
+  const BLOCKED_BOT_UA =
+    /(sqlmap|nikto|nmap|masscan|zgrab|python-requests|scrapy|headlesschrome|phantomjs|gobuster|dirbuster|nuclei|wpscan|acunetix|nessus|burpsuite)/i;
+  app.use("/api", (request, response, next) => {
     response.setHeader("Cache-Control", "no-store");
+    response.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
+    const ua = String(request.headers["user-agent"] ?? "");
+    if (request.path !== "/health" && BLOCKED_BOT_UA.test(ua)) {
+      response.status(403).json({ error: "Automated bot or scanner access is prohibited by law." });
+      return;
+    }
     next();
   });
   app.use(
