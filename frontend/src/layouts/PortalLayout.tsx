@@ -30,11 +30,13 @@ type PortalNavItem = {
   label: string
   icon: IconName
   permission: PermissionKey | readonly PermissionKey[]
+  end?: boolean
 }
 
 const NAV_ITEMS: readonly PortalNavItem[] = [
   { to: '/portal/dashboard', label: 'Dashboard', icon: 'layers', permission: 'users.manage' },
-  { to: '/portal/reception', label: 'Reception', icon: 'building', permission: 'reception.read' },
+  { to: '/portal/reception', label: 'Book Test', icon: 'plus', permission: 'reception.read', end: true },
+  { to: '/portal/reception/orders', label: 'Test Orders', icon: 'building', permission: 'reception.read' },
   {
     to: '/portal/laboratory',
     label: 'Laboratory',
@@ -572,6 +574,7 @@ export function PortalLayout({ children }: { children: ReactNode }) {
             <NavLink
               key={item.to}
               to={item.to}
+              end={item.end}
               className={({ isActive }) =>
                 isActive ? 'portal-nav-link active' : 'portal-nav-link'
               }

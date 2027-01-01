@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { PrintDocumentModal } from '../components/portal/PrintDocumentModal'
 import {
   SweetConfirmModal,
@@ -73,7 +74,7 @@ function matchesSmartTemplateQuery(tpl: LabTemplate, rawQuery: string): boolean 
   })
 }
 
-export function ReceptionPage() {
+export function ReceptionPage({ view = 'booking' }: { view?: 'booking' | 'orders' }) {
   const { user } = useAuth()
   const [patients, setPatients] = useState<PatientRecord[]>(() => limsStore.listPatients())
   const [requests, setRequests] = useState<LabRequest[]>(() => limsStore.listRequests())
@@ -102,7 +103,6 @@ export function ReceptionPage() {
     mode: 'receipt' | 'report'
     requests: LabRequest[]
   } | null>(null)
-  const [showOrderForm, setShowOrderForm] = useState(true)
   const [stageFilter, setStageFilter] = useState<ReceptionStageFilter>('all')
   const [orderSearch, setOrderSearch] = useState('')
   const [confirmConfig, setConfirmConfig] = useState<SweetConfirmConfig | null>(null)
@@ -176,7 +176,6 @@ export function ReceptionPage() {
   }, [requests, stageFilter, orderSearch])
 
   const handleStartNewTest = () => {
-    setShowOrderForm(true)
     setSelectedPatientId('')
     setFullName('')
     setPhone('')
@@ -315,29 +314,38 @@ export function ReceptionPage() {
             <span className="rx-sync-chip mono-num">{stageCounts.collected + stageCounts.approval} In Lab</span>
             <span className="rx-conn-badge online">{stageCounts.completed} Ready</span>
           </div>
-          <h1>Reception Desk</h1>
+          <h1>{view === 'booking' ? 'Book Test / Scan' : 'Test & Scan Orders'}</h1>
           <p>
-            Register walk-in patients, create single or batch test orders, print results and
-            receipts, or share links on WhatsApp.
+            {view === 'booking'
+              ? 'Register walk-in or returning patients, pick single or batch lab & radiology tests, and issue a QR receipt.'
+              : 'Track live sample stages, print completed reports or receipts, and share links directly on WhatsApp.'}
           </p>
         </div>
 
         <div className="rx-hero-actions">
-          <button
-            type="button"
-            className="rx-hero-btn glass"
-            onClick={() => setShowOrderForm((prev) => !prev)}
-          >
-            <span>{showOrderForm ? 'Hide Form' : 'Show Form'}</span>
-          </button>
-          <button
-            type="button"
-            className="rx-hero-btn primary"
-            onClick={handleStartNewTest}
-          >
-            <Icon name="plus" />
-            <span>New Test / Batch</span>
-          </button>
+          {view === 'booking' ? (
+            <>
+              <button type="button" className="rx-hero-btn glass" onClick={handleStartNewTest}>
+                <span>Reset Form</span>
+              </button>
+              <Link
+                to="/portal/reception/orders"
+                className="rx-hero-btn primary"
+                style={{ textDecoration: 'none' }}
+              >
+                <span>View Orders ({stageCounts.all})</span>
+              </Link>
+            </>
+          ) : (
+            <Link
+              to="/portal/reception"
+              className="rx-hero-btn primary"
+              style={{ textDecoration: 'none' }}
+            >
+              <Icon name="plus" />
+              <span>Book New Test</span>
+            </Link>
+          )}
         </div>
       </div>
 
@@ -348,7 +356,7 @@ export function ReceptionPage() {
         </div>
       )}
 
-      {showOrderForm && (
+      {view === 'booking' && (
         <form ref={orderFormRef} className="reception-grid" onSubmit={handleCreateOrder}>
         {/* Left: Step 1 Patient Details */}
         <div className="portal-card">
@@ -575,8 +583,9 @@ export function ReceptionPage() {
       </form>
       )}
 
-      {/* Reception Orders Queue */}
-      <div className="portal-card rec-orders-card" style={{ marginTop: 20 }}>
+      {/* Reception Orders Queue (dedicated Orders page) */}
+      {view === 'orders' && (
+      <div className="portal-card rec-orders-card">
         <div className="studio-header-row" style={{ marginBottom: 14 }}>
           <div>
             <h2 style={{ margin: 0 }}>Test &amp; Scan Orders ({filteredOrders.length})</h2>
@@ -675,6 +684,7 @@ export function ReceptionPage() {
           </div>
         )}
       </div>
+      )}
 
       {printModal && (
         <PrintDocumentModal

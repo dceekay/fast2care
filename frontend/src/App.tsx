@@ -90,7 +90,15 @@ function App() {
             path="/portal/reception"
             element={
               <ProtectedRoute permission="reception.read">
-                <ReceptionPage />
+                <ReceptionPage view="booking" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/portal/reception/orders"
+            element={
+              <ProtectedRoute permission="reception.read">
+                <ReceptionPage view="orders" />
               </ProtectedRoute>
             }
           />
