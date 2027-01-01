@@ -221,7 +221,11 @@ export const apiBridge = {
     return `${API_BASE}/api/events/stream?token=${encodeURIComponent(token)}`
   },
 
-  async fetchRemoteLabRequests(): Promise<{ requests: LabRequest[]; pendingLabCount: number } | null> {
+  async fetchRemoteLabRequests(): Promise<{
+    requests: LabRequest[]
+    pendingLabCount: number
+    pendingRadiologyCount?: number
+  } | null> {
     const token = this.getToken()
     if (!token) return null
     try {
@@ -229,7 +233,11 @@ export const apiBridge = {
         headers: { Authorization: `Bearer ${token}` },
       })
       if (!res.ok) return null
-      return (await res.json()) as { requests: LabRequest[]; pendingLabCount: number }
+      return (await res.json()) as {
+        requests: LabRequest[]
+        pendingLabCount: number
+        pendingRadiologyCount?: number
+      }
     } catch {
       return null
     }
@@ -249,6 +257,7 @@ export const apiBridge = {
             requestNumber: o.requestNumber,
             templateId: o.templateId,
             templateName: o.template.name,
+            category: o.template.category,
             paymentMethod: o.paymentMethod,
             discountNgn: o.discountNgn,
             clinicalNotes: o.clinicalNotes,

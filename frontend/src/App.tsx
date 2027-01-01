@@ -106,7 +106,15 @@ function App() {
             path="/portal/laboratory"
             element={
               <ProtectedRoute permission={['lab.result', 'lab.read']}>
-                <LaboratoryPage />
+                <LaboratoryPage key="lab" department="lab" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/portal/radiology"
+            element={
+              <ProtectedRoute permission={['radiology.result', 'radiology.read']}>
+                <LaboratoryPage key="radiology" department="radiology" />
               </ProtectedRoute>
             }
           />

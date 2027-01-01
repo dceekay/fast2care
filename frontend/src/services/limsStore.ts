@@ -97,6 +97,17 @@ const SEED_USERS: readonly StoredUserRecord[] = [
     createdAt: '2026-12-01T08:00:00.000Z',
   },
   {
+    id: 'usr-radiology-01',
+    username: 'radiologist',
+    password: 'fast2care123',
+    fullName: 'Dr. Hauwa Aliyu (Radiologist)',
+    phone: '0904 547 8249',
+    role: 'radiologist',
+    permissions: [...DEFAULT_ROLE_PERMISSIONS.radiologist],
+    isActive: true,
+    createdAt: '2026-12-01T08:00:00.000Z',
+  },
+  {
     id: 'usr-pharmacy-01',
     username: 'pharmacy',
     password: 'fast2care123',
@@ -732,15 +743,28 @@ export const limsStore = {
     }
 
     writeStoredRequests(requests)
-    const netTotal = created.reduce((sum, r) => sum + Math.max(0, r.template.priceNgn - r.discountNgn), 0)
-    if (created.length > 0) {
+    const labCreated = created.filter((r) => r.template.category !== 'Radiology')
+    const radCreated = created.filter((r) => r.template.category === 'Radiology')
+    if (labCreated.length > 0) {
+      const labNet = labCreated.reduce((sum, r) => sum + Math.max(0, r.template.priceNgn - r.discountNgn), 0)
       this.logActivity({
         category: 'lab',
         actorName: input.actor.fullName,
         actorRole: input.actor.role,
         action: 'Lab Order Created',
-        summary: `Booked ${created.length} test(s) for ${input.patient.fullName} (${input.paymentMethod.toUpperCase()}).`,
-        amountNgn: netTotal,
+        summary: `Booked ${labCreated.length} lab test(s) for ${input.patient.fullName} (${input.paymentMethod.toUpperCase()}).`,
+        amountNgn: labNet,
+      })
+    }
+    if (radCreated.length > 0) {
+      const radNet = radCreated.reduce((sum, r) => sum + Math.max(0, r.template.priceNgn - r.discountNgn), 0)
+      this.logActivity({
+        category: 'radiology',
+        actorName: input.actor.fullName,
+        actorRole: input.actor.role,
+        action: 'Radiology Scan Ordered',
+        summary: `Booked ${radCreated.length} scan(s) for ${input.patient.fullName} (${input.paymentMethod.toUpperCase()}).`,
+        amountNgn: radNet,
       })
     }
     return created
@@ -749,22 +773,23 @@ export const limsStore = {
   markSampleCollected(requestId: string, actor: StaffUser): LabRequest {
     const requests = readStoredRequests()
     const idx = requests.findIndex((r) => r.id === requestId)
-    if (idx === -1) throw new Error('Lab order not found.')
+    if (idx === -1) throw new Error('Order not found.')
     const updated: LabRequest = {
       ...requests[idx],
       status: 'sample_collected',
       sampleCollectedAt: new Date().toISOString(),
       preparedBy: requests[idx].preparedBy ?? actor.fullName,
     }
+    const isRadiology = updated.template.category === 'Radiology'
     requests[idx] = updated
     writeStoredRequests(requests)
     enqueueOfflineSync('lab_request', 'update', updated.id)
     this.logActivity({
-      category: 'lab',
+      category: isRadiology ? 'radiology' : 'lab',
       actorName: actor.fullName,
       actorRole: actor.role,
-      action: 'Sample Collected',
-      summary: `Sample collected for ${updated.requestNumber} (${updated.patient.fullName}).`,
+      action: isRadiology ? 'Scan Started' : 'Sample Collected',
+      summary: `${isRadiology ? 'Imaging scan started' : 'Sample collected'} for ${updated.requestNumber} (${updated.patient.fullName}).`,
     })
     return updated
   },
@@ -779,11 +804,19 @@ export const limsStore = {
   }): LabRequest {
     const requests = readStoredRequests()
     const idx = requests.findIndex((r) => r.id === input.requestId)
-    if (idx === -1) throw new Error('Lab order not found.')
+    if (idx === -1) throw new Error('Order not found.')
     const existing = requests[idx]
+    const isRadiology = existing.template.category === 'Radiology'
+    const canApproveOrder = isRadiology
+      ? input.actor.permissions.includes('radiology.approve')
+      : input.actor.permissions.includes('lab.approve')
 
-    if (input.mode === 'approve_and_sign' && !input.actor.permissions.includes('lab.approve')) {
-      throw new Error('Only an authorized Lab Scientist (MLS) or Admin can approve & sign reports.')
+    if (input.mode === 'approve_and_sign' && !canApproveOrder) {
+      throw new Error(
+        isRadiology
+          ? 'Only an authorized Radiologist or Admin can approve & sign radiology reports.'
+          : 'Only an authorized Lab Scientist (MLS) or Admin can approve & sign lab reports.',
+      )
     }
 
     const alerts: string[] = []
@@ -832,14 +865,14 @@ export const limsStore = {
     enqueueOfflineSync('lab_request', 'update', updated.id)
     if (input.mode === 'draft' || input.mode === 'approve_and_sign' || input.mode === 'submit_for_approval') {
       this.logActivity({
-        category: 'lab',
+        category: isRadiology ? 'radiology' : 'lab',
         severity: alerts.some((alert) => alert.includes('CRITICAL')) ? 'flag' : alerts.length > 0 ? 'warning' : 'info',
         actorName: input.actor.fullName,
         actorRole: input.actor.role,
         action: input.mode === 'approve_and_sign'
-          ? 'Report Signed'
+          ? isRadiology ? 'Radiology Report Signed' : 'Report Signed'
           : input.mode === 'submit_for_approval'
-            ? 'Submitted for MLS Approval'
+            ? isRadiology ? 'Submitted for Radiologist Approval' : 'Submitted for MLS Approval'
             : 'Results Draft Saved',
         summary: `${updated.requestNumber} · ${updated.template.name} for ${updated.patient.fullName}${alerts.length > 0 ? ` (${alerts.length} flagged value(s))` : ''}.`,
       })

@@ -122,6 +122,8 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
     body: string;
     url?: string;
     pendingLabCount?: number;
+    pendingRadiologyCount?: number;
+    department?: "lab" | "radiology";
     requestNumber?: string;
   }) => {
     const payload = `data: ${JSON.stringify({ ...event, ts: new Date().toISOString() })}\n\n`;
@@ -157,11 +159,21 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
     }
   };
 
-  const getPendingLabCount = async (executor: Pick<Pool, "query">): Promise<number> => {
+  const getPendingCounts = async (
+    executor: Pick<Pool, "query">,
+  ): Promise<{ pendingLabCount: number; pendingRadiologyCount: number }> => {
     const [rows] = await executor.query<RowDataPacket[]>(
-      "SELECT COUNT(*) AS cnt FROM lab_requests WHERE status = 'pending'",
+      `SELECT
+         SUM(CASE WHEN t.category = 'Radiology' THEN 1 ELSE 0 END) AS rad_cnt,
+         SUM(CASE WHEN t.category <> 'Radiology' THEN 1 ELSE 0 END) AS lab_cnt
+       FROM lab_requests r
+       JOIN lab_templates t ON t.id = r.template_id
+       WHERE r.status = 'pending'`,
     );
-    return Number(rows[0]?.cnt ?? 0);
+    return {
+      pendingLabCount: Number(rows[0]?.lab_cnt ?? 0),
+      pendingRadiologyCount: Number(rows[0]?.rad_cnt ?? 0),
+    };
   };
 
   router.get("/events/stream", async (req, res) => {
@@ -186,11 +198,14 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
     const client: SseClient = { userId: payload.sub, role: payload.role, res };
     sseClients.add(client);
 
-    const pendingLabCount = await getPendingLabCount(pool).catch(() => 0);
+    const counts = await getPendingCounts(pool).catch(() => ({
+      pendingLabCount: 0,
+      pendingRadiologyCount: 0,
+    }));
     res.write(
       `data: ${JSON.stringify({
         type: "connected",
-        pendingLabCount,
+        ...counts,
         ts: new Date().toISOString(),
       })}\n\n`,
     );
@@ -622,7 +637,7 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
           password: z.string().min(6),
           fullName: z.string().min(1),
           phone: z.string().optional().default(""),
-          role: z.enum(["admin", "reception", "lab_scientist", "lab_technician", "pharmacist", "auditor"]),
+          role: z.enum(["admin", "reception", "lab_scientist", "lab_technician", "radiologist", "pharmacist", "auditor"]),
           permissions: z.array(z.string()).optional(),
         })
         .parse(req.body);
@@ -656,7 +671,7 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
     try {
       const body = z
         .object({
-          role: z.enum(["admin", "reception", "lab_scientist", "lab_technician", "pharmacist", "auditor"]).optional(),
+          role: z.enum(["admin", "reception", "lab_scientist", "lab_technician", "radiologist", "pharmacist", "auditor"]).optional(),
           permissions: z.array(z.string()).optional(),
           isActive: z.boolean().optional(),
         })
@@ -818,7 +833,7 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
   router.get(
     "/lab/requests",
     requireAuth,
-    requirePerm(["reception.read", "lab.read", "lab.result", "audit.review", "users.manage"]),
+    requirePerm(["reception.read", "lab.read", "lab.result", "radiology.read", "radiology.result", "audit.review", "users.manage"]),
     async (_req, res, next) => {
       try {
         const [rows] = await pool.query<RowDataPacket[]>(
@@ -878,8 +893,9 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
             updatedAt: new Date(r.t_updated).toISOString(),
           },
         }));
-        const pendingLabCount = requests.filter((x) => x.status === "pending").length;
-        res.json({ requests, pendingLabCount });
+        const pendingLabCount = requests.filter((x) => x.status === "pending" && x.template.category !== "Radiology").length;
+        const pendingRadiologyCount = requests.filter((x) => x.status === "pending" && x.template.category === "Radiology").length;
+        res.json({ requests, pendingLabCount, pendingRadiologyCount });
       } catch (err) {
         next(err);
       }
@@ -911,6 +927,7 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
                 requestNumber: z.string().min(1),
                 templateId: z.string().min(1),
                 templateName: z.string().optional().default("Lab Test"),
+                category: z.string().optional().default("Laboratory"),
                 paymentMethod: z.string().default("cash"),
                 discountNgn: z.number().optional().default(0),
                 clinicalNotes: z.string().optional().default(""),
@@ -958,28 +975,55 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
           );
         }
 
-        const testNames = body.orders.map((o) => o.templateName).join(", ");
-        const title = `New Test Request — ${body.patient.fullName}`;
-        const notifBody = `${body.orders.length} test(s): ${testNames}. Collect sample to stop alarm.`;
-        await notifyRoles(conn, ["lab_scientist", "lab_technician", "admin"], {
-          type: "lab_request_new",
-          title,
-          body: notifBody,
-        });
+        const radOrders = body.orders.filter((o) => o.category === "Radiology");
+        const labOrders = body.orders.filter((o) => o.category !== "Radiology");
+        const counts = await getPendingCounts(conn);
 
-        const pendingLabCount = await getPendingLabCount(conn);
+        if (labOrders.length > 0) {
+          const names = labOrders.map((o) => o.templateName).join(", ");
+          await notifyRoles(conn, ["lab_scientist", "lab_technician", "admin"], {
+            type: "lab_request_new",
+            title: `New Lab Request — ${body.patient.fullName}`,
+            body: `${labOrders.length} test(s): ${names}. Collect sample to stop alarm.`,
+          });
+        }
+
+        if (radOrders.length > 0) {
+          const names = radOrders.map((o) => o.templateName).join(", ");
+          await notifyRoles(conn, ["radiologist", "admin"], {
+            type: "radiology_request_new",
+            title: `New Radiology Scan — ${body.patient.fullName}`,
+            body: `${radOrders.length} scan(s): ${names}. Start scan to stop alarm.`,
+          });
+        }
+
         await conn.commit();
 
-        broadcastSse(["lab_scientist", "lab_technician", "admin"], {
-          type: "lab.request.created",
-          title,
-          body: notifBody,
-          url: "/portal/laboratory",
-          pendingLabCount,
-          requestNumber: body.orders[0]?.requestNumber,
-        });
+        if (labOrders.length > 0) {
+          broadcastSse(["lab_scientist", "lab_technician", "admin"], {
+            type: "lab.request.created",
+            department: "lab",
+            title: `New Lab Request — ${body.patient.fullName}`,
+            body: `${labOrders.length} test(s): ${labOrders.map((o) => o.templateName).join(", ")}.`,
+            url: "/portal/laboratory",
+            ...counts,
+            requestNumber: labOrders[0]?.requestNumber,
+          });
+        }
 
-        res.status(201).json({ status: "created", count: body.orders.length, pendingLabCount });
+        if (radOrders.length > 0) {
+          broadcastSse(["radiologist", "admin"], {
+            type: "lab.request.created",
+            department: "radiology",
+            title: `New Radiology Scan — ${body.patient.fullName}`,
+            body: `${radOrders.length} scan(s): ${radOrders.map((o) => o.templateName).join(", ")}.`,
+            url: "/portal/radiology",
+            ...counts,
+            requestNumber: radOrders[0]?.requestNumber,
+          });
+        }
+
+        res.status(201).json({ status: "created", count: body.orders.length, ...counts });
       } catch (err) {
         await conn.rollback();
         next(err);
@@ -992,32 +1036,32 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
   router.patch(
     "/lab/requests/:id/collect",
     requireAuth,
-    requirePerm(["lab.result", "users.manage"]),
+    requirePerm(["lab.result", "radiology.result", "users.manage"]),
     async (req: AuthedRequest, res, next) => {
       try {
         await pool.query(
           `UPDATE lab_requests
            SET status = 'sample_collected', sample_collected_at = NOW(), prepared_by = COALESCE(prepared_by, ?)
            WHERE id = ? OR request_number = ?`,
-          [req.auth?.fullName ?? "Lab Staff", req.params.id, req.params.id],
+          [req.auth?.fullName ?? "Clinical Staff", req.params.id, req.params.id],
         );
-        const pendingLabCount = await getPendingLabCount(pool);
-        const title = `Sample Collected — ${req.params.id}`;
-        const notifBody = `Sample collected by ${req.auth?.fullName ?? "Lab"}. ${pendingLabCount} pending order(s) left.`;
+        const counts = await getPendingCounts(pool);
+        const title = `Sample / Scan Started — ${req.params.id}`;
+        const notifBody = `Updated by ${req.auth?.fullName ?? "Staff"}.`;
         await notifyRoles(pool, ["reception", "admin"], {
           type: "lab_sample_collected",
           title,
           body: notifBody,
         });
-        broadcastSse(["lab_scientist", "lab_technician", "reception", "admin"], {
+        broadcastSse(["lab_scientist", "lab_technician", "radiologist", "reception", "admin"], {
           type: "lab.sample.collected",
           title,
           body: notifBody,
-          url: "/portal/laboratory",
-          pendingLabCount,
+          url: "/portal/reception/orders",
+          ...counts,
           requestNumber: String(req.params.id),
         });
-        res.json({ status: "sample_collected", pendingLabCount });
+        res.json({ status: "sample_collected", ...counts });
       } catch (err) {
         next(err);
       }
@@ -1027,7 +1071,7 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
   router.patch(
     "/lab/requests/:id/results",
     requireAuth,
-    requirePerm(["lab.result", "lab.approve", "users.manage"]),
+    requirePerm(["lab.result", "lab.approve", "radiology.result", "radiology.approve", "users.manage"]),
     async (req: AuthedRequest, res, next) => {
       try {
         const body = z
@@ -1066,43 +1110,43 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
           ],
         );
 
-        const pendingLabCount = await getPendingLabCount(pool);
+        const counts = await getPendingCounts(pool);
 
         if (body.status === "pending_approval") {
-          const title = `Awaiting MLS Sign-Off — ${body.requestNumber}`;
-          const notifBody = `${body.templateName} for ${body.patientName} is ready for Scientist approval.`;
-          await notifyRoles(pool, ["lab_scientist", "admin"], {
+          const title = `Awaiting Sign-Off — ${body.requestNumber}`;
+          const notifBody = `${body.templateName} for ${body.patientName} is ready for approval.`;
+          await notifyRoles(pool, ["lab_scientist", "radiologist", "admin"], {
             type: "lab_pending_approval",
             title,
             body: notifBody,
           });
-          broadcastSse(["lab_scientist", "admin"], {
+          broadcastSse(["lab_scientist", "radiologist", "admin"], {
             type: "lab.pending_approval",
             title,
             body: notifBody,
             url: "/portal/laboratory",
-            pendingLabCount,
+            ...counts,
             requestNumber: body.requestNumber,
           });
         } else if (body.status === "completed") {
-          const title = `Test Result Ready — ${body.patientName}`;
+          const title = `Result Ready — ${body.patientName}`;
           const notifBody = `${body.templateName} (${body.requestNumber}) has been signed and is ready for the patient.`;
           await notifyRoles(pool, ["reception", "admin", "auditor"], {
             type: "lab_report_ready",
             title,
             body: notifBody,
           });
-          broadcastSse(["reception", "admin", "auditor", "lab_scientist", "lab_technician"], {
+          broadcastSse(["reception", "admin", "auditor", "lab_scientist", "lab_technician", "radiologist"], {
             type: "lab.report.ready",
             title,
             body: notifBody,
-            url: "/portal/reception",
-            pendingLabCount,
+            url: "/portal/reception/orders",
+            ...counts,
             requestNumber: body.requestNumber,
           });
         }
 
-        res.json({ status: body.status, pendingLabCount });
+        res.json({ status: body.status, ...counts });
       } catch (err) {
         next(err);
       }

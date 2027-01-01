@@ -31,6 +31,7 @@ const SEED_STAFF: readonly {
   { id: "usr-reception-01", username: "reception", fullName: "Amina Sani (Reception)", phone: "0904 547 8249", role: "reception" },
   { id: "usr-scientist-01", username: "scientist", fullName: "MLS Ibrahim Musa", phone: "0813 416 3228", role: "lab_scientist" },
   { id: "usr-tech-01", username: "tech", fullName: "Zainab Abdullahi (Lab Tech)", phone: "0813 416 3228", role: "lab_technician" },
+  { id: "usr-radiology-01", username: "radiologist", fullName: "Dr. Hauwa Aliyu (Radiologist)", phone: "0904 547 8249", role: "radiologist" },
   { id: "usr-pharmacy-01", username: "pharmacy", fullName: "Pharm. Fatima Bello", phone: "0813 416 3228", role: "pharmacist" },
   { id: "usr-auditor-01", username: "auditor", fullName: "Mal. Kabir Danjuma (Auditor)", phone: "0904 547 8249", role: "auditor" },
 ];

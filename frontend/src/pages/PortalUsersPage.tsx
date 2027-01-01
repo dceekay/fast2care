@@ -20,6 +20,7 @@ const ROLES: readonly StaffRole[] = [
   'reception',
   'lab_scientist',
   'lab_technician',
+  'radiologist',
   'pharmacist',
   'auditor',
 ] as const
