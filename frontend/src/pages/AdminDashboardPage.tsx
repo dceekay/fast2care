@@ -3,7 +3,13 @@ import { Link } from 'react-router-dom'
 import { Icon } from '../components/ui/Icon'
 import { formatNaira } from '../data/labTests'
 import { LIMS_DATA_UPDATED_EVENT, limsStore } from '../services/limsStore'
-import { pharmacyDb, type PharmacyMedicine, type PharmacySale } from '../services/pharmacyDb'
+import { OPS_DATA_UPDATED_EVENT, opsStore, type ExpenseRecord } from '../services/opsStore'
+import {
+  pharmacyDb,
+  type PharmacyMedicine,
+  type PharmacySale,
+  type PharmacyStockIntake,
+} from '../services/pharmacyDb'
 import type { ActivityCategory, ActivityLogItem, AuditRecord, LabRequest } from '../types/lims'
 
 type Timeframe = 'daily' | 'weekly' | 'monthly' | 'all'
@@ -18,6 +24,7 @@ const LOG_FILTER_CATS: readonly ('all' | ActivityCategory)[] = [
   'all',
   'pharmacy',
   'lab',
+  'radiology',
   'inventory',
   'pricing',
   'audit',
@@ -73,6 +80,8 @@ export function AdminDashboardPage() {
   const [logs, setLogs] = useState<ActivityLogItem[]>(() => limsStore.listActivityLogs())
   const [medicines, setMedicines] = useState<PharmacyMedicine[]>([])
   const [sales, setSales] = useState<PharmacySale[]>([])
+  const [stockIntakes, setStockIntakes] = useState<PharmacyStockIntake[]>([])
+  const [expenses, setExpenses] = useState<ExpenseRecord[]>(() => opsStore.listExpenses())
 
   const refreshSync = useCallback(() => {
     setRequests(limsStore.listRequests())
@@ -80,28 +89,33 @@ export function AdminDashboardPage() {
     setTemplatesCount(limsStore.listTemplates().length)
     setAudits(limsStore.listAuditRecords())
     setLogs(limsStore.listActivityLogs())
+    setExpenses(opsStore.listExpenses())
   }, [])
 
   useEffect(() => {
     let cancelled = false
     async function loadPharmacy() {
       try {
-        const [meds, saleList] = await Promise.all([
+        const [meds, saleList, intakeList] = await Promise.all([
           pharmacyDb.listMedicines(),
           pharmacyDb.listSales(),
+          pharmacyDb.listStockIntakes(),
         ])
         if (cancelled) return
         setMedicines(meds)
         setSales(saleList)
+        setStockIntakes(intakeList)
       } catch {
         // Ignore IndexedDB error
       }
     }
     void loadPharmacy()
     window.addEventListener(LIMS_DATA_UPDATED_EVENT, refreshSync)
+    window.addEventListener(OPS_DATA_UPDATED_EVENT, refreshSync)
     return () => {
       cancelled = true
       window.removeEventListener(LIMS_DATA_UPDATED_EVENT, refreshSync)
+      window.removeEventListener(OPS_DATA_UPDATED_EVENT, refreshSync)
     }
   }, [refreshSync])
 
@@ -317,11 +331,32 @@ export function AdminDashboardPage() {
         </div>
 
         <div className="dash-kpi-card">
-          <span>Pharmacy Stock Value</span>
+          <span>Expenses ({timeframe})</span>
+          <strong className="mono-num">
+            {formatNaira(
+              expenses
+                .filter((e) => isInTimeframe(`${e.date}T12:00:00.000Z`, timeframe, nowMs))
+                .reduce((sum, e) => sum + e.amountNgn, 0),
+            )}
+          </strong>
+          <small>
+            Net:{' '}
+            {formatNaira(
+              analytics.combinedRevenue -
+                expenses
+                  .filter((e) => isInTimeframe(`${e.date}T12:00:00.000Z`, timeframe, nowMs))
+                  .reduce((sum, e) => sum + e.amountNgn, 0),
+            )}{' '}
+            · <Link to="/portal/expenses">Open Ledger →</Link>
+          </small>
+        </div>
+
+        <div className="dash-kpi-card">
+          <span>Pharmacy Stock &amp; Intakes</span>
           <strong className="mono-num">{formatNaira(analytics.stockValue)}</strong>
           <small>
-            {medicines.length} medicines ({analytics.lowStock} low stock) · {patientsCount} pts /{' '}
-            {templatesCount} lab tests
+            {medicines.length} items ({analytics.lowStock} low) ·{' '}
+            {stockIntakes.reduce((sum, i) => sum + i.unitsAdded, 0)} units received ({stockIntakes.length} GRN) · {patientsCount} pts / {templatesCount} tests
           </small>
         </div>
       </div>
@@ -383,8 +418,8 @@ export function AdminDashboardPage() {
       <div className="dash-quick-grid" style={{ marginBottom: 22 }}>
         <Link to="/portal/pharmacy" className="dash-quick-card">
           <Icon name="pill" />
-          <strong>Offline Pharmacy POS</strong>
-          <span>35+ Nigerian medicines, photo &amp; barcode product intake</span>
+          <strong>Pharmacy Counter</strong>
+          <span>Dispense medicines, track shelves &amp; print receipts</span>
         </Link>
         <Link to="/portal/audit" className="dash-quick-card">
           <Icon name="shieldCheck" />

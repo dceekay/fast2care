@@ -2,6 +2,8 @@ import { useRef, useState } from 'react'
 import { Footer } from '../components/layout/Footer'
 import { Header } from '../components/layout/Header'
 import { MobileQuickDock } from '../components/layout/MobileQuickDock'
+import { Icon } from '../components/ui/Icon'
+import { SITE_INFO } from '../data/siteInfo'
 import { FacilityShowcase } from '../components/sections/FacilityShowcase'
 import { GeneralManagerQuote } from '../components/sections/GeneralManagerQuote'
 import { Hero } from '../components/sections/Hero'
@@ -67,6 +69,17 @@ function LandingContent() {
         <Visit />
       </main>
       <Footer />
+      <a
+        href={SITE_INFO.whatsappHref}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="floating-whatsapp-btn"
+        aria-label="Chat with Fast2Care on WhatsApp"
+        title="Chat on WhatsApp (0904 547 8249)"
+      >
+        <Icon name="whatsapp" />
+        <span className="floating-whatsapp-label">WhatsApp</span>
+      </a>
       <MobileQuickDock hidden={selectedTestIds.length > 0} />
     </div>
   )

@@ -12,6 +12,18 @@ CREATE TABLE IF NOT EXISTS staff_users (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS staff_notifications (
+  id VARCHAR(96) PRIMARY KEY,
+  recipient_user_id VARCHAR(64) NOT NULL,
+  type VARCHAR(32) NOT NULL,
+  title VARCHAR(180) NOT NULL,
+  body TEXT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  read_at DATETIME NULL,
+  INDEX idx_staff_notification_unread (recipient_user_id, read_at, created_at),
+  CONSTRAINT fk_staff_notification_user FOREIGN KEY (recipient_user_id) REFERENCES staff_users(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS lab_templates (
   id VARCHAR(64) PRIMARY KEY,
   code VARCHAR(32) NOT NULL,
@@ -80,6 +92,7 @@ CREATE TABLE IF NOT EXISTS pharmacy_medicines (
   nafdac_no VARCHAR(64) NOT NULL DEFAULT '',
   stock_qty INT NOT NULL DEFAULT 0,
   reorder_level INT NOT NULL DEFAULT 10,
+  low_stock_alerted TINYINT(1) NOT NULL DEFAULT 0,
   cost_price_ngn INT NOT NULL DEFAULT 0,
   selling_price_ngn INT NOT NULL DEFAULT 0,
   discount_eligible TINYINT(1) NOT NULL DEFAULT 1,
@@ -116,6 +129,22 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   INDEX idx_audit_created (created_at)
 );
 
+CREATE TABLE IF NOT EXISTS pharmacy_shifts (
+  id VARCHAR(96) PRIMARY KEY,
+  staff_user_id VARCHAR(64) NOT NULL,
+  staff_name VARCHAR(160) NOT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'active',
+  started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_activity_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  break_started_at DATETIME NULL,
+  ended_at DATETIME NULL,
+  end_reason VARCHAR(24) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_pharmacy_shift_staff_status (staff_user_id, status),
+  INDEX idx_pharmacy_shift_status_activity (status, last_activity_at),
+  CONSTRAINT fk_pharmacy_shift_staff FOREIGN KEY (staff_user_id) REFERENCES staff_users(id) ON DELETE RESTRICT
+);
+
 CREATE TABLE IF NOT EXISTS audit_verdicts (
   id VARCHAR(64) PRIMARY KEY,
   target_type VARCHAR(32) NOT NULL,
@@ -129,4 +158,62 @@ CREATE TABLE IF NOT EXISTS audit_verdicts (
   auditor_name VARCHAR(160) NOT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_audit_target (target_type, target_id)
+);
+
+
+CREATE TABLE IF NOT EXISTS pharmacy_stock_intakes (
+  id VARCHAR(64) PRIMARY KEY,
+  grn_number VARCHAR(40) NOT NULL UNIQUE,
+  medicine_id VARCHAR(64) NOT NULL,
+  sku VARCHAR(40) NOT NULL,
+  medicine_name VARCHAR(200) NOT NULL,
+  unit VARCHAR(40) NOT NULL DEFAULT 'Pack',
+  intake_type VARCHAR(24) NOT NULL DEFAULT 'restock',
+  previous_qty INT NOT NULL DEFAULT 0,
+  units_added INT NOT NULL,
+  new_qty INT NOT NULL,
+  date_added VARCHAR(20) NOT NULL,
+  batch_number VARCHAR(64) NOT NULL DEFAULT '',
+  expiry_date VARCHAR(20) NOT NULL DEFAULT '',
+  supplier_name VARCHAR(160) NOT NULL DEFAULT '',
+  invoice_ref VARCHAR(80) NOT NULL DEFAULT '',
+  unit_cost_ngn INT NOT NULL DEFAULT 0,
+  total_cost_ngn INT NOT NULL DEFAULT 0,
+  notes TEXT NOT NULL,
+  received_by VARCHAR(160) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_intake_med (medicine_id),
+  INDEX idx_intake_date (date_added),
+  INDEX idx_intake_created (created_at)
+);
+
+
+CREATE TABLE IF NOT EXISTS facility_expenses (
+  id VARCHAR(64) PRIMARY KEY,
+  voucher_no VARCHAR(40) NOT NULL UNIQUE,
+  expense_date VARCHAR(20) NOT NULL,
+  category VARCHAR(64) NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  reason TEXT NOT NULL,
+  amount_ngn INT NOT NULL,
+  payment_method VARCHAR(24) NOT NULL DEFAULT 'cash',
+  paid_to VARCHAR(160) NOT NULL DEFAULT '',
+  recorded_by VARCHAR(160) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_exp_date (expense_date),
+  INDEX idx_exp_created (created_at)
+);
+
+CREATE TABLE IF NOT EXISTS facility_supplies (
+  id VARCHAR(64) PRIMARY KEY,
+  code VARCHAR(32) NOT NULL UNIQUE,
+  name VARCHAR(200) NOT NULL,
+  category VARCHAR(64) NOT NULL,
+  department VARCHAR(64) NOT NULL,
+  unit VARCHAR(40) NOT NULL DEFAULT 'Pack',
+  stock_qty INT NOT NULL DEFAULT 0,
+  reorder_level INT NOT NULL DEFAULT 3,
+  unit_cost_ngn INT NOT NULL DEFAULT 0,
+  last_restocked_at VARCHAR(20) NOT NULL DEFAULT '',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );

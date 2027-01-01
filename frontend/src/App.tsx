@@ -7,6 +7,7 @@ import { useAuth } from './context/useAuth'
 import { PortalLayout } from './layouts/PortalLayout'
 import { AdminDashboardPage } from './pages/AdminDashboardPage'
 import { AuditorPage } from './pages/AuditorPage'
+import { ExpensesAndSuppliesPage } from './pages/ExpensesAndSuppliesPage'
 import { LabStudioPage } from './pages/LabStudioPage'
 import { LaboratoryPage } from './pages/LaboratoryPage'
 import { LandingPage } from './pages/LandingPage'
@@ -14,6 +15,7 @@ import { LoginPage } from './pages/LoginPage'
 import { PharmacyPage } from './pages/PharmacyPage'
 import { PortalUsersPage } from './pages/PortalUsersPage'
 import { ReceptionPage } from './pages/ReceptionPage'
+import { TestDetailPage } from './pages/TestDetailPage'
 import { VerifyLabPage } from './pages/VerifyLabPage'
 import { getDefaultPortalRoute, type PermissionKey } from './types/lims'
 
@@ -72,6 +74,7 @@ function App() {
       <AuthProvider>
         <Routes>
           <Route path="/" element={<LandingPage />} />
+          <Route path="/tests/:slug" element={<TestDetailPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/verify/lab/:id" element={<VerifyLabPage />} />
           <Route path="/portal" element={<PortalIndexRedirect />} />
@@ -88,7 +91,15 @@ function App() {
             path="/portal/reception"
             element={
               <ProtectedRoute permission="reception.read">
-                <ReceptionPage />
+                <ReceptionPage view="booking" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/portal/reception/orders"
+            element={
+              <ProtectedRoute permission="reception.read">
+                <ReceptionPage view="orders" />
               </ProtectedRoute>
             }
           />
@@ -96,7 +107,15 @@ function App() {
             path="/portal/laboratory"
             element={
               <ProtectedRoute permission={['lab.result', 'lab.read']}>
-                <LaboratoryPage />
+                <LaboratoryPage key="lab" department="lab" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/portal/radiology"
+            element={
+              <ProtectedRoute permission={['radiology.result', 'radiology.read']}>
+                <LaboratoryPage key="radiology" department="radiology" />
               </ProtectedRoute>
             }
           />
@@ -113,6 +132,14 @@ function App() {
             element={
               <ProtectedRoute permission="pharmacy.read">
                 <PharmacyPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/portal/expenses"
+            element={
+              <ProtectedRoute permission="users.manage">
+                <ExpensesAndSuppliesPage />
               </ProtectedRoute>
             }
           />

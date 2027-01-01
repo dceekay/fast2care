@@ -1,4 +1,8 @@
 import { useState, type FormEvent } from 'react'
+import {
+  SweetConfirmModal,
+  type SweetConfirmConfig,
+} from '../components/portal/SweetConfirmModal'
 import { Icon } from '../components/ui/Icon'
 import { useAuth } from '../context/useAuth'
 import { limsStore } from '../services/limsStore'
@@ -16,6 +20,7 @@ const ROLES: readonly StaffRole[] = [
   'reception',
   'lab_scientist',
   'lab_technician',
+  'radiologist',
   'pharmacist',
   'auditor',
 ] as const
@@ -30,6 +35,7 @@ export function PortalUsersPage() {
   const [fullName, setFullName] = useState('')
   const [phone, setPhone] = useState('')
   const [role, setRole] = useState<StaffRole>('lab_scientist')
+  const [confirmConfig, setConfirmConfig] = useState<SweetConfirmConfig | null>(null)
   const [formMsg, setFormMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
   const reload = () => {
@@ -40,34 +46,83 @@ export function PortalUsersPage() {
   const handleCreate = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setFormMsg(null)
-    try {
-      limsStore.createUser({ username, password, fullName, phone, role })
-      setUsername('')
-      setPassword('')
-      setFullName('')
-      setPhone('')
-      setFormMsg({ type: 'ok', text: 'Staff account created successfully.' })
-      reload()
-    } catch (err) {
-      setFormMsg({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Could not create staff account.',
-      })
-    }
+    setConfirmConfig({
+      tone: 'confirm',
+      title: 'Are you sure you want to create this staff account?',
+      message: 'This person will be able to sign into their assigned Fast2Care department.',
+      details: [
+        { label: 'Full Name', value: fullName.trim() || username.trim() },
+        { label: 'Username', value: `@${username.trim().toLowerCase()}` },
+        { label: 'Role', value: ROLE_LABELS[role], highlight: true },
+      ],
+      confirmLabel: 'Yes, Create Account',
+      cancelLabel: 'Cancel',
+      onConfirm: () => {
+        try {
+          limsStore.createUser({ username, password, fullName, phone, role })
+          setConfirmConfig(null)
+          setUsername('')
+          setPassword('')
+          setFullName('')
+          setPhone('')
+          setFormMsg({ type: 'ok', text: 'Staff account created successfully.' })
+          reload()
+        } catch (err) {
+          setConfirmConfig(null)
+          setFormMsg({
+            type: 'err',
+            text: err instanceof Error ? err.message : 'Could not create staff account.',
+          })
+        }
+      },
+    })
   }
 
   const handleToggleActive = (target: StaffUser) => {
     if (target.id === currentUser?.id) return
-    limsStore.updateUser(target.id, { isActive: !target.isActive })
-    reload()
+    const disabling = target.isActive
+    setConfirmConfig({
+      tone: disabling ? 'danger' : 'success',
+      title: disabling
+        ? `Are you sure you want to disable ${target.fullName}?`
+        : `Are you sure you want to re-enable ${target.fullName}?`,
+      message: disabling
+        ? 'They will no longer be able to sign into Fast2Care until re-enabled.'
+        : 'They will regain access to their assigned Fast2Care role.',
+      details: [
+        { label: 'Username', value: `@${target.username}` },
+        { label: 'Role', value: ROLE_LABELS[target.role] },
+      ],
+      confirmLabel: disabling ? 'Yes, Disable Account' : 'Yes, Enable Account',
+      cancelLabel: 'Cancel',
+      onConfirm: () => {
+        limsStore.updateUser(target.id, { isActive: !target.isActive })
+        setConfirmConfig(null)
+        reload()
+      },
+    })
   }
 
   const handleRoleChange = (target: StaffUser, nextRole: StaffRole) => {
-    limsStore.updateUser(target.id, {
-      role: nextRole,
-      permissions: [...DEFAULT_ROLE_PERMISSIONS[nextRole]],
+    setConfirmConfig({
+      tone: 'warning',
+      title: `Change ${target.fullName}'s role?`,
+      message: 'Their portal access permissions will switch to the new role preset immediately.',
+      details: [
+        { label: 'Current Role', value: ROLE_LABELS[target.role] },
+        { label: 'New Role', value: ROLE_LABELS[nextRole], highlight: true },
+      ],
+      confirmLabel: 'Yes, Change Role',
+      cancelLabel: 'Cancel',
+      onConfirm: () => {
+        limsStore.updateUser(target.id, {
+          role: nextRole,
+          permissions: [...DEFAULT_ROLE_PERMISSIONS[nextRole]],
+        })
+        setConfirmConfig(null)
+        reload()
+      },
     })
-    reload()
   }
 
   const handleTogglePermission = (target: StaffUser, perm: PermissionKey) => {
@@ -261,6 +316,7 @@ export function PortalUsersPage() {
           </form>
         </div>
       </div>
+      <SweetConfirmModal config={confirmConfig} onClose={() => setConfirmConfig(null)} />
     </div>
   )
 }

@@ -1,4 +1,4 @@
-export type FlagLevel = 'normal' | 'low' | 'high' | 'abnormal' | 'none'
+export type FlagLevel = 'normal' | 'low' | 'high' | 'critical' | 'abnormal' | 'none'
 
 export type FieldEvaluation = {
   level: FlagLevel
@@ -15,6 +15,7 @@ export type FieldEvaluation = {
 export function evaluateFieldValue(
   rawValue: string | number | boolean | undefined,
   referenceRange?: string,
+  criticalRange?: { low?: number; high?: number },
 ): FieldEvaluation {
   if (rawValue === undefined || rawValue === null || String(rawValue).trim() === '') {
     return { level: 'none', label: '' }
@@ -46,10 +47,16 @@ export function evaluateFieldValue(
     return { level: 'high', label: 'Significant' }
   }
 
-  if (!referenceRange) return { level: 'none', label: '' }
-
   const num = Number(str)
   if (!Number.isFinite(num)) return { level: 'none', label: '' }
+
+  if (criticalRange?.low !== undefined && num <= criticalRange.low) {
+    return { level: 'critical', label: 'CRITICAL LOW' }
+  }
+  if (criticalRange?.high !== undefined && num >= criticalRange.high) {
+    return { level: 'critical', label: 'CRITICAL HIGH' }
+  }
+  if (!referenceRange) return { level: 'none', label: '' }
 
   const rangeMatch = referenceRange.match(/(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)/)
   if (rangeMatch) {

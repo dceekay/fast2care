@@ -27,12 +27,13 @@ const SEED_STAFF: readonly {
   phone: string;
   role: StaffRole;
 }[] = [
-  { id: "usr-admin-01", username: "admin", fullName: "General Manager (Admin)", phone: "0802 224 9098", role: "admin" },
-  { id: "usr-reception-01", username: "reception", fullName: "Amina Sani (Reception)", phone: "0802 224 9098", role: "reception" },
-  { id: "usr-scientist-01", username: "scientist", fullName: "MLS Ibrahim Musa", phone: "0906 566 8826", role: "lab_scientist" },
-  { id: "usr-tech-01", username: "tech", fullName: "Zainab Abdullahi (Lab Tech)", phone: "0906 566 8826", role: "lab_technician" },
-  { id: "usr-pharmacy-01", username: "pharmacy", fullName: "Pharm. Fatima Bello", phone: "0906 566 8826", role: "pharmacist" },
-  { id: "usr-auditor-01", username: "auditor", fullName: "Mal. Kabir Danjuma (Auditor)", phone: "0802 224 9098", role: "auditor" },
+  { id: "usr-admin-01", username: "admin", fullName: "General Manager (Admin)", phone: "0904 547 8249", role: "admin" },
+  { id: "usr-reception-01", username: "reception", fullName: "Amina Sani (Reception)", phone: "0904 547 8249", role: "reception" },
+  { id: "usr-scientist-01", username: "scientist", fullName: "MLS Ibrahim Musa", phone: "0813 416 3228", role: "lab_scientist" },
+  { id: "usr-tech-01", username: "tech", fullName: "Zainab Abdullahi (Lab Tech)", phone: "0813 416 3228", role: "lab_technician" },
+  { id: "usr-radiology-01", username: "radiologist", fullName: "Dr. Hauwa Aliyu (Radiologist)", phone: "0904 547 8249", role: "radiologist" },
+  { id: "usr-pharmacy-01", username: "pharmacy", fullName: "Pharm. Fatima Bello", phone: "0813 416 3228", role: "pharmacist" },
+  { id: "usr-auditor-01", username: "auditor", fullName: "Mal. Kabir Danjuma (Auditor)", phone: "0904 547 8249", role: "auditor" },
 ];
 
 export async function initDatabase(pool: Pool): Promise<void> {
@@ -53,7 +54,7 @@ export async function initDatabase(pool: Pool): Promise<void> {
 
   // Non-destructive column upgrades for existing local MySQL installations
   const [cols] = await pool.query<mysql.RowDataPacket[]>(
-    "SHOW COLUMNS FROM pharmacy_medicines WHERE Field IN ('barcode', 'photo_data_url')",
+    "SHOW COLUMNS FROM pharmacy_medicines WHERE Field IN ('barcode', 'photo_data_url', 'low_stock_alerted')",
   );
   const existingCols = new Set(cols.map((c) => String(c.Field)));
   if (!existingCols.has("barcode")) {
@@ -61,6 +62,9 @@ export async function initDatabase(pool: Pool): Promise<void> {
   }
   if (!existingCols.has("photo_data_url")) {
     await pool.query("ALTER TABLE pharmacy_medicines ADD COLUMN photo_data_url MEDIUMTEXT NULL AFTER barcode");
+  }
+  if (!existingCols.has("low_stock_alerted")) {
+    await pool.query("ALTER TABLE pharmacy_medicines ADD COLUMN low_stock_alerted TINYINT(1) NOT NULL DEFAULT 0 AFTER reorder_level");
   }
 
   // Ensure default 6 staff accounts exist (non-destructive INSERT IGNORE)
@@ -81,9 +85,11 @@ export async function initDatabase(pool: Pool): Promise<void> {
     );
   }
 
-  // Ensure seeded admin has latest permissions including audit.review
-  await pool.query(
-    "UPDATE staff_users SET permissions_json = ? WHERE id = 'usr-admin-01'",
-    [JSON.stringify(DEFAULT_ROLE_PERMISSIONS.admin)],
-  );
+  // Keep seeded staff accounts aligned with strict role permissions
+  for (const s of SEED_STAFF) {
+    await pool.query("UPDATE staff_users SET permissions_json = ? WHERE id = ?", [
+      JSON.stringify(DEFAULT_ROLE_PERMISSIONS[s.role]),
+      s.id,
+    ]);
+  }
 }

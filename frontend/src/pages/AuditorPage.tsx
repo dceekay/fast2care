@@ -1,16 +1,28 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  SweetConfirmModal,
+  type SweetConfirmConfig,
+} from '../components/portal/SweetConfirmModal'
 import { Icon } from '../components/ui/Icon'
 import { useAuth } from '../context/useAuth'
 import { formatNaira } from '../data/labTests'
 import { LIMS_DATA_UPDATED_EVENT, limsStore } from '../services/limsStore'
-import { pharmacyDb, type PharmacyMedicine, type PharmacySale } from '../services/pharmacyDb'
+import { sendAppNotification } from '../services/notifications'
+import { OPS_DATA_UPDATED_EVENT, opsStore, type ExpenseRecord } from '../services/opsStore'
+import {
+  pharmacyDb,
+  type PharmacyMedicine,
+  type PharmacySale,
+  type PharmacyStockIntake,
+} from '../services/pharmacyDb'
+import { playOneShotChime } from '../services/soundAlert'
 import type { ActivityCategory, ActivityLogItem, AuditRecord, LabRequest } from '../types/lims'
 
 type AuditTab = 'transactions' | 'stock' | 'logs'
 
 type UnifiedTransaction = {
   key: string
-  targetType: 'pharmacy_sale' | 'lab_request'
+  targetType: 'pharmacy_sale' | 'lab_request' | 'inventory_stock'
   targetId: string
   refCode: string
   title: string
@@ -25,6 +37,7 @@ const LOG_CATEGORIES: readonly ('all' | ActivityCategory)[] = [
   'all',
   'pharmacy',
   'lab',
+  'radiology',
   'inventory',
   'pricing',
   'audit',
@@ -37,6 +50,8 @@ export function AuditorPage() {
   const [tab, setTab] = useState<AuditTab>('transactions')
   const [medicines, setMedicines] = useState<PharmacyMedicine[]>([])
   const [sales, setSales] = useState<PharmacySale[]>([])
+  const [stockIntakes, setStockIntakes] = useState<PharmacyStockIntake[]>([])
+  const [expenses, setExpenses] = useState<ExpenseRecord[]>(() => opsStore.listExpenses())
   const [requests, setRequests] = useState<LabRequest[]>(() => limsStore.listRequests())
   const [audits, setAudits] = useState<AuditRecord[]>(() => limsStore.listAuditRecords())
   const [logs, setLogs] = useState<ActivityLogItem[]>(() => limsStore.listActivityLogs())
@@ -46,6 +61,7 @@ export function AuditorPage() {
   const [physicalCountByMed, setPhysicalCountByMed] = useState<Record<string, string>>({})
   const [logCategory, setLogCategory] = useState<'all' | ActivityCategory>('all')
   const [search, setSearch] = useState('')
+  const [confirmConfig, setConfirmConfig] = useState<SweetConfirmConfig | null>(null)
   const [toast, setToast] = useState<string | null>(null)
 
   const showToast = useCallback((msg: string) => {
@@ -57,28 +73,33 @@ export function AuditorPage() {
     setRequests(limsStore.listRequests())
     setAudits(limsStore.listAuditRecords())
     setLogs(limsStore.listActivityLogs())
+    setExpenses(opsStore.listExpenses())
   }, [])
 
   useEffect(() => {
     let cancelled = false
     async function loadPharmacy() {
       try {
-        const [meds, saleList] = await Promise.all([
+        const [meds, saleList, intakeList] = await Promise.all([
           pharmacyDb.listMedicines(),
           pharmacyDb.listSales(),
+          pharmacyDb.listStockIntakes(),
         ])
         if (cancelled) return
         setMedicines(meds)
         setSales(saleList)
+        setStockIntakes(intakeList)
       } catch {
         // Ignore if IndexedDB blocked
       }
     }
     void loadPharmacy()
     window.addEventListener(LIMS_DATA_UPDATED_EVENT, refreshSyncStores)
+    window.addEventListener(OPS_DATA_UPDATED_EVENT, refreshSyncStores)
     return () => {
       cancelled = true
       window.removeEventListener(LIMS_DATA_UPDATED_EVENT, refreshSyncStores)
+      window.removeEventListener(OPS_DATA_UPDATED_EVENT, refreshSyncStores)
     }
   }, [refreshSyncStores])
 
@@ -117,18 +138,45 @@ export function AuditorPage() {
       createdAt: r.createdAt,
     }))
 
+    const intakeTx: UnifiedTransaction[] = stockIntakes.map((i) => ({
+      key: `inventory_stock:${i.id}`,
+      targetType: 'inventory_stock',
+      targetId: i.id,
+      refCode: i.grnNumber,
+      title: `Stock Intake (GRN) — ${i.medicineName} (+${i.unitsAdded} ${i.unit})`,
+      subtitle: `Date Added: ${i.dateAdded} · Shelf: ${i.previousQty} → ${i.newQty} · Supplier: ${i.supplierName}${i.invoiceRef ? ` (Inv ${i.invoiceRef})` : ''} · Batch ${i.batchNumber}`,
+      staffName: i.receivedBy,
+      paymentMethod: 'GRN STOCK',
+      amountNgn: i.totalCostNgn,
+      createdAt: i.createdAt,
+    }))
+
+    const expenseTx: UnifiedTransaction[] = expenses.map((e) => ({
+      key: `inventory_stock:${e.id}`,
+      targetType: 'inventory_stock',
+      targetId: e.id,
+      refCode: e.voucherNo,
+      title: `Expense — ${e.title} (${e.category})`,
+      subtitle: `Date: ${e.date} · Reason: ${e.reason} · Paid to: ${e.paidTo}`,
+      staffName: e.recordedBy,
+      paymentMethod: `EXP · ${e.paymentMethod.toUpperCase()}`,
+      amountNgn: e.amountNgn,
+      createdAt: e.createdAt,
+    }))
+
     const q = search.trim().toLowerCase()
-    return [...rxTx, ...labTx]
+    return [...rxTx, ...labTx, ...intakeTx, ...expenseTx]
       .filter((tx) => {
         if (!q) return true
         return (
           tx.refCode.toLowerCase().includes(q) ||
           tx.title.toLowerCase().includes(q) ||
+          tx.subtitle.toLowerCase().includes(q) ||
           tx.staffName.toLowerCase().includes(q)
         )
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  }, [sales, requests, search])
+  }, [sales, requests, stockIntakes, expenses, search])
 
   const filteredMeds = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -168,20 +216,54 @@ export function AuditorPage() {
   const handleVerdictTx = (tx: UnifiedTransaction, status: 'verified' | 'flagged') => {
     if (!user) return
     const note = (noteByKey[tx.key] ?? '').trim()
-    limsStore.saveAuditVerdict({
-      targetType: tx.targetType,
-      targetId: tx.targetId,
-      targetLabel: `${tx.refCode} (${formatNaira(tx.amountNgn)})`,
-      status,
-      note: note || (status === 'verified' ? 'Confirmed genuine against cash/POS slip.' : 'Discrepancy flagged for Admin review.'),
-      actor: user,
+    setConfirmConfig({
+      tone: status === 'flagged' ? 'danger' : 'success',
+      title:
+        status === 'flagged'
+          ? 'Are you sure you want to flag this transaction?'
+          : 'Are you sure this transaction is genuine?',
+      message:
+        status === 'flagged'
+          ? 'Flagging sends an immediate discrepancy alert to the Admin Dashboard.'
+          : 'This will mark the record as verified authentic in the audit ledger.',
+      details: [
+        { label: 'Reference', value: tx.refCode },
+        { label: 'Amount', value: formatNaira(tx.amountNgn), highlight: true },
+        { label: 'Recorded By', value: tx.staffName },
+      ],
+      confirmLabel: status === 'flagged' ? 'Yes, Flag Discrepancy' : 'Yes, Confirm Real',
+      cancelLabel: 'Cancel',
+      onConfirm: () => {
+        limsStore.saveAuditVerdict({
+          targetType: tx.targetType,
+          targetId: tx.targetId,
+          targetLabel: `${tx.refCode} (${formatNaira(tx.amountNgn)})`,
+          status,
+          note:
+            note ||
+            (status === 'verified'
+              ? 'Confirmed genuine against cash/POS slip.'
+              : 'Discrepancy flagged for Admin review.'),
+          actor: user,
+        })
+        setConfirmConfig(null)
+        refreshSyncStores()
+        if (status === 'flagged') {
+          playOneShotChime('alert')
+          void sendAppNotification({
+            title: `Audit Discrepancy Flagged — ${tx.refCode}`,
+            body: note || `Flagged ${tx.refCode} (${formatNaira(tx.amountNgn)}) for Admin review.`,
+            tag: `audit-flag-${tx.targetId}`,
+            url: '/portal/audit',
+          })
+        }
+        showToast(
+          status === 'verified'
+            ? `Confirmed ${tx.refCode} as genuine.`
+            : `Flagged ${tx.refCode} — alert sent to Admin Dashboard.`,
+        )
+      },
     })
-    refreshSyncStores()
-    showToast(
-      status === 'verified'
-        ? `Confirmed ${tx.refCode} as genuine.`
-        : `Flagged ${tx.refCode} — alert sent to Admin Dashboard.`,
-    )
   }
 
   const handleVerdictStock = (med: PharmacyMedicine, status: 'verified' | 'flagged') => {
@@ -194,22 +276,49 @@ export function AuditorPage() {
         ? `Physical shelf count (${physical}) matches system stock (${med.stockQty}).`
         : `Physical shelf count (${physical}) vs system (${med.stockQty}) -> variance ${variance > 0 ? `+${variance}` : variance}.`
 
-    limsStore.saveAuditVerdict({
-      targetType: 'inventory_stock',
-      targetId: med.id,
-      targetLabel: `${med.name} (${med.sku})`,
-      status,
-      note: autoNote,
-      expectedQty: med.stockQty,
-      countedQty: physical,
-      actor: user,
+    setConfirmConfig({
+      tone: status === 'flagged' ? 'danger' : 'success',
+      title:
+        status === 'flagged'
+          ? 'Are you sure you want to flag this stock variance?'
+          : 'Are you sure you want to confirm this shelf count?',
+      message: autoNote,
+      details: [
+        { label: 'Medicine', value: med.name },
+        { label: 'System Stock', value: `${med.stockQty}` },
+        { label: 'Physical Count', value: `${physical}`, highlight: true },
+      ],
+      confirmLabel: status === 'flagged' ? 'Yes, Flag Variance' : 'Yes, Verify Count',
+      cancelLabel: 'Cancel',
+      onConfirm: () => {
+        limsStore.saveAuditVerdict({
+          targetType: 'inventory_stock',
+          targetId: med.id,
+          targetLabel: `${med.name} (${med.sku})`,
+          status,
+          note: autoNote,
+          expectedQty: med.stockQty,
+          countedQty: physical,
+          actor: user,
+        })
+        setConfirmConfig(null)
+        refreshSyncStores()
+        if (status === 'flagged') {
+          playOneShotChime('alert')
+          void sendAppNotification({
+            title: `Stock Variance Flagged — ${med.name}`,
+            body: autoNote,
+            tag: `audit-stock-${med.id}`,
+            url: '/portal/audit',
+          })
+        }
+        showToast(
+          status === 'verified'
+            ? `Stock verified for ${med.name}.`
+            : `Stock variance flagged for ${med.name} (${variance > 0 ? `+${variance}` : variance}).`,
+        )
+      },
     })
-    refreshSyncStores()
-    showToast(
-      status === 'verified'
-        ? `Stock verified for ${med.name}.`
-        : `Stock variance flagged for ${med.name} (${variance > 0 ? `+${variance}` : variance}).`,
-    )
   }
 
   return (
@@ -510,6 +619,7 @@ export function AuditorPage() {
           </div>
         </div>
       )}
+      <SweetConfirmModal config={confirmConfig} onClose={() => setConfirmConfig(null)} />
     </div>
   )
 }

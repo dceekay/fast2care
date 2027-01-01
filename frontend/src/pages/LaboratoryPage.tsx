@@ -1,20 +1,33 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PrintDocumentModal } from '../components/portal/PrintDocumentModal'
+import {
+  SweetConfirmModal,
+  type SweetConfirmConfig,
+} from '../components/portal/SweetConfirmModal'
 import { Icon } from '../components/ui/Icon'
 import { useAuth } from '../context/useAuth'
-import { limsStore } from '../services/limsStore'
+import { apiBridge } from '../services/apiBridge'
+import { LIMS_DATA_UPDATED_EVENT, limsStore } from '../services/limsStore'
+import { sendAppNotification } from '../services/notifications'
+import { playOneShotChime } from '../services/soundAlert'
 import type { LabRequest, LabRequestStatus } from '../types/lims'
 import { evaluateFieldValue } from '../utils/clinicalFlags'
 
 type QueueFilter = 'all' | 'pending' | 'sample_collected' | 'pending_approval' | 'completed'
 
-export function LaboratoryPage() {
+export function LaboratoryPage({ department = 'lab' }: { department?: 'lab' | 'radiology' }) {
+  const isRad = department === 'radiology'
   const { user, hasPermission } = useAuth()
-  const canApprove = hasPermission('lab.approve')
-  const canEnterResult = hasPermission('lab.result')
+  const canApprove = isRad ? hasPermission('radiology.approve') : hasPermission('lab.approve')
+  const canEnterResult = isRad ? hasPermission('radiology.result') : hasPermission('lab.result')
 
-  const [requests, setRequests] = useState<LabRequest[]>(() => limsStore.listRequests())
+  const matchesDepartment = (r: LabRequest) =>
+    isRad ? r.template.category === 'Radiology' : r.template.category !== 'Radiology'
+
+  const [requests, setRequests] = useState<LabRequest[]>(() =>
+    limsStore.listRequests().filter(matchesDepartment),
+  )
   const [filter, setFilter] = useState<QueueFilter>('all')
   const [activeReqId, setActiveReqId] = useState<string | null>(() => requests[0]?.id ?? null)
 
@@ -28,6 +41,7 @@ export function LaboratoryPage() {
     () => requests[0]?.technicianNote ?? '',
   )
   const [printReport, setPrintReport] = useState<LabRequest | null>(null)
+  const [confirmConfig, setConfirmConfig] = useState<SweetConfirmConfig | null>(null)
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
   const showToast = (type: 'ok' | 'err', text: string) => {
@@ -35,8 +49,42 @@ export function LaboratoryPage() {
     window.setTimeout(() => setToast((prev) => (prev?.text === text ? null : prev)), 3600)
   }
 
+  // Pull live orders from VPS MySQL on mount & whenever SSE signals a new request
+  useEffect(() => {
+    let cancelled = false
+    const filterByDept = (list: LabRequest[]) =>
+      list.filter((r) => (isRad ? r.template.category === 'Radiology' : r.template.category !== 'Radiology'))
+
+    const syncRemote = async () => {
+      const remote = await apiBridge.fetchRemoteLabRequests()
+      if (cancelled || !remote?.requests) return
+      const local = filterByDept(limsStore.listRequests())
+      const merged = [...local]
+      for (const r of filterByDept(remote.requests)) {
+        const idx = merged.findIndex((m) => m.id === r.id || m.requestNumber === r.requestNumber)
+        if (idx === -1) merged.unshift(r)
+        else merged[idx] = r
+      }
+      setRequests(merged)
+    }
+    void syncRemote()
+    const onRefresh = () => {
+      setRequests(filterByDept(limsStore.listRequests()))
+      void syncRemote()
+    }
+    window.addEventListener(LIMS_DATA_UPDATED_EVENT, onRefresh)
+    window.addEventListener('f2c:sse-lab-event', onRefresh)
+    return () => {
+      cancelled = true
+      window.removeEventListener(LIMS_DATA_UPDATED_EVENT, onRefresh)
+      window.removeEventListener('f2c:sse-lab-event', onRefresh)
+    }
+  }, [isRad])
+
   const refreshAndSelect = (targetId?: string) => {
-    const fresh = limsStore.listRequests()
+    const fresh = limsStore
+      .listRequests()
+      .filter((r) => (isRad ? r.template.category === 'Radiology' : r.template.category !== 'Radiology'))
     setRequests(fresh)
     const chosen = fresh.find((r) => r.id === (targetId ?? activeReqId)) ?? fresh[0] ?? null
     if (chosen) {
@@ -85,12 +133,44 @@ export function LaboratoryPage() {
 
   const handleMarkCollected = () => {
     if (!user || !activeOrder) return
-    limsStore.markSampleCollected(activeOrder.id, user)
-    refreshAndSelect(activeOrder.id)
-    showToast('ok', `Sample marked collected for ${activeOrder.requestNumber}.`)
+    setConfirmConfig({
+      tone: 'confirm',
+      title: isRad
+        ? 'Are you sure the patient scan has started?'
+        : 'Are you sure the sample has been collected?',
+      message: isRad
+        ? 'This will silence the radiology alarm and update the patient’s live QR status.'
+        : 'This will silence the lab alarm and update the patient’s live QR status to "Sample Taken".',
+      details: [
+        { label: 'Order Code', value: activeOrder.requestNumber },
+        { label: 'Patient', value: activeOrder.patient.fullName },
+        { label: isRad ? 'Scan' : 'Test', value: activeOrder.template.name },
+      ],
+      confirmLabel: isRad ? 'Yes, Start Scan' : 'Yes, Mark Sample Taken',
+      cancelLabel: 'Go Back',
+      onConfirm: () => {
+        limsStore.markSampleCollected(activeOrder.id, user)
+        void apiBridge.markLabSampleCollectedRemote(activeOrder.id)
+        setConfirmConfig(null)
+        refreshAndSelect(activeOrder.id)
+        playOneShotChime('success')
+        void sendAppNotification({
+          title: `${isRad ? 'Scan Started' : 'Sample Collected'} — ${activeOrder.requestNumber}`,
+          body: `${activeOrder.template.name} for ${activeOrder.patient.fullName} is now in ${isRad ? 'Radiology' : 'the lab'}.`,
+          tag: `collect-${activeOrder.id}`,
+          url: isRad ? '/portal/radiology' : '/portal/laboratory',
+        })
+        showToast(
+          'ok',
+          isRad
+            ? `Scan marked started for ${activeOrder.requestNumber}.`
+            : `Sample marked collected for ${activeOrder.requestNumber}.`,
+        )
+      },
+    })
   }
 
-  const handleSave = (mode: 'draft' | 'submit_for_approval' | 'approve_and_sign') => {
+  const executeSave = (mode: 'draft' | 'submit_for_approval' | 'approve_and_sign') => {
     if (!user || !activeOrder) return
     try {
       const updated = limsStore.saveLabResults({
@@ -101,7 +181,26 @@ export function LaboratoryPage() {
         mode,
         actor: user,
       })
+      void apiBridge.saveLabResultsRemote(updated)
+      setConfirmConfig(null)
       refreshAndSelect(updated.id)
+      if (mode === 'approve_and_sign') {
+        playOneShotChime('ready')
+        void sendAppNotification({
+          title: `Test Result Ready — ${updated.patient.fullName}`,
+          body: `${updated.template.name} (${updated.requestNumber}) is signed and ready for verification.`,
+          tag: `ready-${updated.id}`,
+          url: `/verify/lab/${encodeURIComponent(updated.requestNumber)}`,
+        })
+      } else if (mode === 'submit_for_approval') {
+        playOneShotChime('alert')
+        void sendAppNotification({
+          title: `Awaiting MLS Approval — ${updated.requestNumber}`,
+          body: `${updated.template.name} for ${updated.patient.fullName} is ready for sign-off.`,
+          tag: `mls-${updated.id}`,
+          url: '/portal/laboratory',
+        })
+      }
       const label =
         mode === 'approve_and_sign'
           ? `Report ${updated.requestNumber} approved & signed! QR link is now live.`
@@ -110,21 +209,82 @@ export function LaboratoryPage() {
             : `Draft saved locally for ${updated.requestNumber}.`
       showToast('ok', label)
     } catch (err) {
+      setConfirmConfig(null)
       showToast('err', err instanceof Error ? err.message : 'Unable to save results.')
     }
+  }
+
+  const handleSave = (mode: 'draft' | 'submit_for_approval' | 'approve_and_sign') => {
+    if (!user || !activeOrder) return
+    const enteredCount = activeOrder.template.fields.filter((f) => {
+      const v = draftValues[f.key]
+      return v !== undefined && String(v).trim() !== ''
+    }).length
+    const flaggedCount = activeOrder.template.fields.filter((f) => {
+      const level = evaluateFieldValue(draftValues[f.key], f.referenceRange, {
+        low: f.criticalLow,
+        high: f.criticalHigh,
+      }).level
+      return level === 'low' || level === 'high' || level === 'abnormal'
+    }).length
+
+    const title =
+      mode === 'approve_and_sign'
+        ? 'Are you sure you want to finalize & publish this result?'
+        : mode === 'submit_for_approval'
+          ? 'Are you sure you want to submit for MLS approval?'
+          : 'Are you sure you want to save this draft?'
+    const message =
+      mode === 'approve_and_sign'
+        ? 'Once finalized, Reception & Admin will get an immediate loud notification, and the patient’s QR code will show this signed result.'
+        : mode === 'submit_for_approval'
+          ? 'This will alert the Medical Lab Scientist for final sign-off.'
+          : 'Your current readings will be saved as an in-progress draft.'
+    setConfirmConfig({
+      tone: mode === 'approve_and_sign' ? (flaggedCount > 0 ? 'warning' : 'success') : 'confirm',
+      title,
+      message,
+      details: [
+        { label: 'Order Code', value: activeOrder.requestNumber },
+        { label: 'Patient', value: activeOrder.patient.fullName },
+        { label: 'Test', value: activeOrder.template.name },
+        {
+          label: 'Readings Entered',
+          value: `${enteredCount} of ${activeOrder.template.fields.length} parameter(s)`,
+        },
+        ...(flaggedCount > 0
+          ? [{ label: 'Abnormal / Critical Flags', value: `${flaggedCount} flagged`, highlight: true }]
+          : []),
+      ],
+      confirmLabel:
+        mode === 'approve_and_sign'
+          ? 'Yes, Finalize & Notify Reception'
+          : mode === 'submit_for_approval'
+            ? 'Yes, Submit to MLS'
+            : 'Yes, Save Draft',
+      cancelLabel: 'Review Readings',
+      onConfirm: () => executeSave(mode),
+    })
   }
 
   return (
     <div className="portal-page">
       <div className="portal-page-header">
         <div>
-          <p className="portal-kicker">MEDICAL LABORATORY BENCH</p>
-          <h1>Sample Queue &amp; Structured Result Entry</h1>
+          <p className="portal-kicker">
+            {isRad
+              ? 'RADIOLOGY & DIAGNOSTIC IMAGING'
+              : canApprove
+                ? 'MEDICAL LABORATORY SCIENTIST'
+                : 'MEDICAL LABORATORY TECHNICIAN'}
+          </p>
+          <h1>{isRad ? 'Radiology Queue & Imaging Reports' : 'Lab Queue & Result Entry'}</h1>
           <p className="portal-sub">
-            Automatic reference-range flagging under the hood, simple structured entry on top.{' '}
-            {canApprove
-              ? 'You have MLS Sign-Off authority to publish verified QR reports.'
-              : 'Enter bench readings and submit for MLS Scientist sign-off.'}
+            {isRad
+              ? 'All ultrasound, X-ray, ECG, and echocardiography scan orders from Reception appear here directly.'
+              : canApprove
+                ? 'Enter lab readings and approve verified QR reports for patients.'
+                : 'Enter bench readings and submit for MLS Scientist sign-off.'}
           </p>
         </div>
       </div>
@@ -137,20 +297,26 @@ export function LaboratoryPage() {
       )}
 
       {/* Status Filter Tabs */}
-      <div className="studio-cat-pills" style={{ marginBottom: 18 }}>
+      <div className="studio-cat-pills bench-status-filters" style={{ marginBottom: 18 }}>
         {(
           [
             ['all', `All (${counts.all})`],
-            ['pending', `Pending Sample (${counts.pending})`],
-            ['sample_collected', `In Lab (${counts.sample_collected + counts.in_progress})`],
-            ['pending_approval', `Awaiting MLS (${counts.pending_approval})`],
+            ['pending', `${isRad ? 'Pending Scan' : 'Pending Sample'} (${counts.pending})`],
+            [
+              'sample_collected',
+              `${isRad ? 'Scanning / Drafting' : 'In Lab'} (${counts.sample_collected + counts.in_progress})`,
+            ],
+            [
+              'pending_approval',
+              `${isRad ? 'Awaiting Radiologist' : 'Awaiting MLS'} (${counts.pending_approval})`,
+            ],
             ['completed', `Signed & Ready (${counts.completed})`],
           ] as const
         ).map(([key, label]) => (
           <button
             key={key}
             type="button"
-            className={filter === key ? 'studio-cat-pill active' : 'studio-cat-pill'}
+            className={`studio-cat-pill${filter === key ? ' active' : ''}${(key === 'pending' && counts.pending > 0) || (key === 'pending_approval' && counts.pending_approval > 0) ? ' has-pending' : ''}`}
             onClick={() => setFilter(key)}
           >
             {label}
@@ -161,9 +327,13 @@ export function LaboratoryPage() {
       <div className="bench-layout">
         {/* Left: Orders Queue */}
         <div className="portal-card bench-queue-col">
-          <h2>Lab Queue ({filteredRequests.length})</h2>
+          <h2>
+            {isRad ? 'Radiology Queue' : 'Lab Queue'} ({filteredRequests.length})
+          </h2>
           {filteredRequests.length === 0 ? (
-            <p className="portal-sub">No orders in this status right now.</p>
+            <p className="portal-sub">
+              {isRad ? 'No radiology scans in this status right now.' : 'No lab orders in this status right now.'}
+            </p>
           ) : (
             <div className="bench-queue-list">
               {filteredRequests.map((req) => (
@@ -210,7 +380,7 @@ export function LaboratoryPage() {
                       className="btn-portal-ghost accent"
                       onClick={handleMarkCollected}
                     >
-                      Mark Sample Collected
+                      {isRad ? 'Mark Scan Started' : 'Mark Sample Collected'}
                     </button>
                   )}
                   {activeOrder.status === 'completed' && (
@@ -238,7 +408,10 @@ export function LaboratoryPage() {
               <div className="bench-fields-list">
                 {activeOrder.template.fields.map((field) => {
                   const val = draftValues[field.key] ?? ''
-                  const evalFlag = evaluateFieldValue(val, field.referenceRange)
+                  const evalFlag = evaluateFieldValue(val, field.referenceRange, {
+                    low: field.criticalLow,
+                    high: field.criticalHigh,
+                  })
                   return (
                     <div key={field.key} className="bench-field-row">
                       <div className="bench-field-meta">
@@ -302,6 +475,7 @@ export function LaboratoryPage() {
                 })}
               </div>
 
+
               <div className="reception-fields-grid" style={{ marginTop: 16 }}>
                 <div className="form-field">
                   <label htmlFor="bench-interp">Clinical Interpretation (Shown on Report)</label>
@@ -336,13 +510,15 @@ export function LaboratoryPage() {
                   >
                     Save Draft
                   </button>
-                  <button
-                    type="button"
-                    className="btn-portal-ghost accent"
-                    onClick={() => handleSave('submit_for_approval')}
-                  >
-                    Submit for MLS Approval
-                  </button>
+                  {!isRad && (
+                    <button
+                      type="button"
+                      className="btn-portal-ghost accent"
+                      onClick={() => handleSave('submit_for_approval')}
+                    >
+                      Submit for MLS Approval
+                    </button>
+                  )}
                   {canApprove && (
                     <button
                       type="button"
@@ -350,7 +526,9 @@ export function LaboratoryPage() {
                       onClick={() => handleSave('approve_and_sign')}
                     >
                       <Icon name="shieldCheck" />
-                      <span>Approve &amp; Sign Final Report</span>
+                      <span>
+                        {isRad ? 'Approve & Sign Radiology Report' : 'Approve & Sign Final Report'}
+                      </span>
                     </button>
                   )}
                 </div>
@@ -367,6 +545,8 @@ export function LaboratoryPage() {
           onClose={() => setPrintReport(null)}
         />
       )}
+
+      <SweetConfirmModal config={confirmConfig} onClose={() => setConfirmConfig(null)} />
     </div>
   )
 }

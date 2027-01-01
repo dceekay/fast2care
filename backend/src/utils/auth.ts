@@ -5,6 +5,7 @@ export type StaffRole =
   | "reception"
   | "lab_scientist"
   | "lab_technician"
+  | "radiologist"
   | "pharmacist"
   | "auditor";
 
@@ -16,6 +17,9 @@ export type PermissionKey =
   | "lab.result"
   | "lab.approve"
   | "lab.templates"
+  | "radiology.read"
+  | "radiology.result"
+  | "radiology.approve"
   | "pharmacy.read"
   | "pharmacy.dispense"
   | "audit.review"
@@ -30,16 +34,20 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<StaffRole, PermissionKey[]> = {
     "lab.result",
     "lab.approve",
     "lab.templates",
+    "radiology.read",
+    "radiology.result",
+    "radiology.approve",
     "pharmacy.read",
     "pharmacy.dispense",
     "audit.review",
     "users.manage",
   ],
-  reception: ["reception.read", "reception.create", "lab.read", "lab.create"],
-  lab_scientist: ["reception.read", "lab.read", "lab.result", "lab.approve", "lab.templates"],
-  lab_technician: ["reception.read", "lab.read", "lab.result"],
-  pharmacist: ["reception.read", "lab.read", "pharmacy.read", "pharmacy.dispense"],
-  auditor: ["reception.read", "lab.read", "pharmacy.read", "audit.review"],
+  reception: ["reception.read", "reception.create", "lab.create"],
+  lab_scientist: ["lab.read", "lab.result", "lab.approve", "lab.templates"],
+  lab_technician: ["lab.read", "lab.result"],
+  radiologist: ["radiology.read", "radiology.result", "radiology.approve"],
+  pharmacist: ["pharmacy.read", "pharmacy.dispense"],
+  auditor: ["audit.review"],
 };
 
 export interface AuthTokenPayload {

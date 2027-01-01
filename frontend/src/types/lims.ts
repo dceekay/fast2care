@@ -3,6 +3,7 @@ export type StaffRole =
   | 'reception'
   | 'lab_scientist'
   | 'lab_technician'
+  | 'radiologist'
   | 'pharmacist'
   | 'auditor'
 
@@ -14,6 +15,9 @@ export type PermissionKey =
   | 'lab.result'
   | 'lab.approve'
   | 'lab.templates'
+  | 'radiology.read'
+  | 'radiology.result'
+  | 'radiology.approve'
   | 'pharmacy.read'
   | 'pharmacy.dispense'
   | 'audit.review'
@@ -24,6 +28,7 @@ export const ROLE_LABELS: Record<StaffRole, string> = {
   reception: 'Reception Desk',
   lab_scientist: 'Lab Scientist (MLS)',
   lab_technician: 'Lab Technician',
+  radiologist: 'Radiologist / Sonologist',
   pharmacist: 'Pharmacist',
   auditor: 'Auditor (Oversight)',
 }
@@ -40,6 +45,9 @@ export const ALL_PERMISSIONS: readonly {
   { key: 'lab.result', label: 'Collect samples & enter lab results', group: 'Laboratory' },
   { key: 'lab.approve', label: 'Approve & sign final lab reports (MLS)', group: 'Laboratory' },
   { key: 'lab.templates', label: 'Create & edit lab report templates', group: 'Lab Studio' },
+  { key: 'radiology.read', label: 'View radiology & imaging queue', group: 'Radiology' },
+  { key: 'radiology.result', label: 'Perform scans & enter radiology findings', group: 'Radiology' },
+  { key: 'radiology.approve', label: 'Finalize & sign radiology reports', group: 'Radiology' },
   { key: 'pharmacy.read', label: 'View pharmacy stock & prescriptions', group: 'Pharmacy' },
   { key: 'pharmacy.dispense', label: 'Dispense medicines & update stock', group: 'Pharmacy' },
   { key: 'audit.review', label: 'Audit transactions, verify stock & flag discrepancies', group: 'Audit' },
@@ -55,16 +63,20 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<StaffRole, readonly PermissionKey[
     'lab.result',
     'lab.approve',
     'lab.templates',
+    'radiology.read',
+    'radiology.result',
+    'radiology.approve',
     'pharmacy.read',
     'pharmacy.dispense',
     'audit.review',
     'users.manage',
   ],
-  reception: ['reception.read', 'reception.create', 'lab.read', 'lab.create'],
-  lab_scientist: ['reception.read', 'lab.read', 'lab.result', 'lab.approve', 'lab.templates'],
-  lab_technician: ['reception.read', 'lab.read', 'lab.result'],
-  pharmacist: ['reception.read', 'lab.read', 'pharmacy.read', 'pharmacy.dispense'],
-  auditor: ['reception.read', 'lab.read', 'pharmacy.read', 'audit.review'],
+  reception: ['reception.read', 'reception.create', 'lab.create'],
+  lab_scientist: ['lab.read', 'lab.result', 'lab.approve', 'lab.templates'],
+  lab_technician: ['lab.read', 'lab.result'],
+  radiologist: ['radiology.read', 'radiology.result', 'radiology.approve'],
+  pharmacist: ['pharmacy.read', 'pharmacy.dispense'],
+  auditor: ['audit.review'],
 }
 
 export type StaffUser = {
@@ -104,6 +116,8 @@ export type LabTemplateField = {
   type: TemplateFieldType
   unit?: string
   referenceRange?: string
+  criticalLow?: number
+  criticalHigh?: number
   options?: string[]
   required?: boolean
   placeholder?: string
@@ -163,6 +177,7 @@ export type LabRequest = {
 export type ActivityCategory =
   | 'auth'
   | 'lab'
+  | 'radiology'
   | 'pharmacy'
   | 'inventory'
   | 'pricing'
@@ -207,6 +222,8 @@ export function getDefaultPortalRoute(role: StaffRole): string {
     case 'lab_scientist':
     case 'lab_technician':
       return '/portal/laboratory'
+    case 'radiologist':
+      return '/portal/radiology'
     case 'pharmacist':
       return '/portal/pharmacy'
     case 'auditor':

@@ -24,11 +24,13 @@ const STORAGE_KEYS = {
   requests: 'f2c_lims_requests_v1',
   syncQueue: 'f2c_offline_sync_queue_v1',
   activityLogs: 'f2c_activity_logs_v1',
+  activityOutbox: 'f2c_activity_outbox_v1',
   auditRecords: 'f2c_audit_records_v1',
 } as const
 
 export const TEMPLATES_UPDATED_EVENT = 'f2c:templates-updated'
 export const LIMS_DATA_UPDATED_EVENT = 'f2c:lims-updated'
+export const NEW_NOTIFICATION_EVENT = 'f2c:new-notification'
 
 export type SyncQueueItem = {
   id: string
@@ -55,7 +57,7 @@ const SEED_USERS: readonly StoredUserRecord[] = [
     username: 'admin',
     password: 'fast2care123',
     fullName: 'General Manager (Admin)',
-    phone: '0802 224 9098',
+    phone: '0904 547 8249',
     role: 'admin',
     permissions: [...DEFAULT_ROLE_PERMISSIONS.admin],
     isActive: true,
@@ -66,7 +68,7 @@ const SEED_USERS: readonly StoredUserRecord[] = [
     username: 'reception',
     password: 'fast2care123',
     fullName: 'Amina Sani (Reception)',
-    phone: '0802 224 9098',
+    phone: '0904 547 8249',
     role: 'reception',
     permissions: [...DEFAULT_ROLE_PERMISSIONS.reception],
     isActive: true,
@@ -77,7 +79,7 @@ const SEED_USERS: readonly StoredUserRecord[] = [
     username: 'scientist',
     password: 'fast2care123',
     fullName: 'MLS Ibrahim Musa',
-    phone: '0906 566 8826',
+    phone: '0813 416 3228',
     role: 'lab_scientist',
     permissions: [...DEFAULT_ROLE_PERMISSIONS.lab_scientist],
     isActive: true,
@@ -88,9 +90,20 @@ const SEED_USERS: readonly StoredUserRecord[] = [
     username: 'tech',
     password: 'fast2care123',
     fullName: 'Zainab Abdullahi (Lab Tech)',
-    phone: '0906 566 8826',
+    phone: '0813 416 3228',
     role: 'lab_technician',
     permissions: [...DEFAULT_ROLE_PERMISSIONS.lab_technician],
+    isActive: true,
+    createdAt: '2026-12-01T08:00:00.000Z',
+  },
+  {
+    id: 'usr-radiology-01',
+    username: 'radiologist',
+    password: 'fast2care123',
+    fullName: 'Dr. Hauwa Aliyu (Radiologist)',
+    phone: '0904 547 8249',
+    role: 'radiologist',
+    permissions: [...DEFAULT_ROLE_PERMISSIONS.radiologist],
     isActive: true,
     createdAt: '2026-12-01T08:00:00.000Z',
   },
@@ -99,7 +112,7 @@ const SEED_USERS: readonly StoredUserRecord[] = [
     username: 'pharmacy',
     password: 'fast2care123',
     fullName: 'Pharm. Fatima Bello',
-    phone: '0906 566 8826',
+    phone: '0813 416 3228',
     role: 'pharmacist',
     permissions: [...DEFAULT_ROLE_PERMISSIONS.pharmacist],
     isActive: true,
@@ -110,7 +123,7 @@ const SEED_USERS: readonly StoredUserRecord[] = [
     username: 'auditor',
     password: 'fast2care123',
     fullName: 'Mal. Kabir Danjuma (Auditor)',
-    phone: '0802 224 9098',
+    phone: '0904 547 8249',
     role: 'auditor',
     permissions: [...DEFAULT_ROLE_PERMISSIONS.auditor],
     isActive: true,
@@ -137,18 +150,24 @@ function readStoredUsers(): StoredUserRecord[] {
     if (raw) {
       const parsed = JSON.parse(raw) as StoredUserRecord[]
       if (Array.isArray(parsed) && parsed.length > 0) {
-        // Ensure newly added auditor role & admin audit.review perm exist in older local sessions
+        // Sync default seeded staff accounts so strict RBAC updates apply automatically
         let changed = false
         for (const seed of SEED_USERS) {
-          if (!parsed.some((u) => u.username === seed.username)) {
+          const existing = parsed.find((u) => u.username === seed.username)
+          if (!existing) {
             parsed.push({ ...seed, permissions: [...seed.permissions] })
             changed = true
+          } else if (existing.id === seed.id) {
+            const expected = DEFAULT_ROLE_PERMISSIONS[existing.role]
+            if (
+              expected &&
+              JSON.stringify([...existing.permissions].sort()) !==
+                JSON.stringify([...expected].sort())
+            ) {
+              existing.permissions = [...expected]
+              changed = true
+            }
           }
-        }
-        const adminRow = parsed.find((u) => u.role === 'admin')
-        if (adminRow && !adminRow.permissions.includes('audit.review')) {
-          adminRow.permissions.push('audit.review')
-          changed = true
         }
         if (changed) writeStoredUsers(parsed)
         return parsed
@@ -186,7 +205,34 @@ function readStoredTemplates(): LabTemplate[] {
     const raw = window.localStorage.getItem(STORAGE_KEYS.templates)
     if (raw) {
       const parsed = JSON.parse(raw) as LabTemplate[]
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        let changed = false
+        // Upgrade previously-draft radiology seeds that are now active with official prices
+        for (let i = 0; i < parsed.length; i += 1) {
+          const curr = parsed[i]
+          if (
+            (curr.id === 'rad-chest-xray-report' || curr.id === 'rad-general-ultrasound-report') &&
+            !curr.isActive &&
+            curr.priceNgn === 0
+          ) {
+            const freshSeed = SEED_FAST2CARE_TEMPLATES.find((s) => s.id === curr.id)
+            if (freshSeed) {
+              parsed[i] = cloneTemplates([freshSeed])[0]
+              changed = true
+            }
+          }
+        }
+        const known = new Set(parsed.map((template) => template.id))
+        const additions = SEED_FAST2CARE_TEMPLATES.filter((template) => !known.has(template.id))
+        if (additions.length > 0) {
+          parsed.push(...cloneTemplates(additions))
+          changed = true
+        }
+        if (changed) {
+          window.localStorage.setItem(STORAGE_KEYS.templates, JSON.stringify(parsed))
+        }
+        return parsed
+      }
     }
   } catch {
     // Fall back to official Fast2Care seed templates
@@ -697,15 +743,28 @@ export const limsStore = {
     }
 
     writeStoredRequests(requests)
-    const netTotal = created.reduce((sum, r) => sum + Math.max(0, r.template.priceNgn - r.discountNgn), 0)
-    if (created.length > 0) {
+    const labCreated = created.filter((r) => r.template.category !== 'Radiology')
+    const radCreated = created.filter((r) => r.template.category === 'Radiology')
+    if (labCreated.length > 0) {
+      const labNet = labCreated.reduce((sum, r) => sum + Math.max(0, r.template.priceNgn - r.discountNgn), 0)
       this.logActivity({
         category: 'lab',
         actorName: input.actor.fullName,
         actorRole: input.actor.role,
         action: 'Lab Order Created',
-        summary: `Booked ${created.length} test(s) for ${input.patient.fullName} (${input.paymentMethod.toUpperCase()}).`,
-        amountNgn: netTotal,
+        summary: `Booked ${labCreated.length} lab test(s) for ${input.patient.fullName} (${input.paymentMethod.toUpperCase()}).`,
+        amountNgn: labNet,
+      })
+    }
+    if (radCreated.length > 0) {
+      const radNet = radCreated.reduce((sum, r) => sum + Math.max(0, r.template.priceNgn - r.discountNgn), 0)
+      this.logActivity({
+        category: 'radiology',
+        actorName: input.actor.fullName,
+        actorRole: input.actor.role,
+        action: 'Radiology Scan Ordered',
+        summary: `Booked ${radCreated.length} scan(s) for ${input.patient.fullName} (${input.paymentMethod.toUpperCase()}).`,
+        amountNgn: radNet,
       })
     }
     return created
@@ -714,22 +773,23 @@ export const limsStore = {
   markSampleCollected(requestId: string, actor: StaffUser): LabRequest {
     const requests = readStoredRequests()
     const idx = requests.findIndex((r) => r.id === requestId)
-    if (idx === -1) throw new Error('Lab order not found.')
+    if (idx === -1) throw new Error('Order not found.')
     const updated: LabRequest = {
       ...requests[idx],
       status: 'sample_collected',
       sampleCollectedAt: new Date().toISOString(),
       preparedBy: requests[idx].preparedBy ?? actor.fullName,
     }
+    const isRadiology = updated.template.category === 'Radiology'
     requests[idx] = updated
     writeStoredRequests(requests)
     enqueueOfflineSync('lab_request', 'update', updated.id)
     this.logActivity({
-      category: 'lab',
+      category: isRadiology ? 'radiology' : 'lab',
       actorName: actor.fullName,
       actorRole: actor.role,
-      action: 'Sample Collected',
-      summary: `Sample collected for ${updated.requestNumber} (${updated.patient.fullName}).`,
+      action: isRadiology ? 'Scan Started' : 'Sample Collected',
+      summary: `${isRadiology ? 'Imaging scan started' : 'Sample collected'} for ${updated.requestNumber} (${updated.patient.fullName}).`,
     })
     return updated
   },
@@ -744,17 +804,33 @@ export const limsStore = {
   }): LabRequest {
     const requests = readStoredRequests()
     const idx = requests.findIndex((r) => r.id === input.requestId)
-    if (idx === -1) throw new Error('Lab order not found.')
+    if (idx === -1) throw new Error('Order not found.')
     const existing = requests[idx]
+    const isRadiology = existing.template.category === 'Radiology'
+    const canApproveOrder = isRadiology
+      ? input.actor.permissions.includes('radiology.approve')
+      : input.actor.permissions.includes('lab.approve')
 
-    if (input.mode === 'approve_and_sign' && !input.actor.permissions.includes('lab.approve')) {
-      throw new Error('Only an authorized Lab Scientist (MLS) or Admin can approve & sign reports.')
+    if (input.mode === 'approve_and_sign' && !canApproveOrder) {
+      throw new Error(
+        isRadiology
+          ? 'Only an authorized Radiologist or Admin can approve & sign radiology reports.'
+          : 'Only an authorized Lab Scientist (MLS) or Admin can approve & sign lab reports.',
+      )
     }
 
     const alerts: string[] = []
     for (const field of existing.template.fields) {
-      const evalRes = evaluateFieldValue(input.resultValues[field.key], field.referenceRange)
-      if (evalRes.level === 'low' || evalRes.level === 'high' || evalRes.level === 'abnormal') {
+      const evalRes = evaluateFieldValue(input.resultValues[field.key], field.referenceRange, {
+        low: field.criticalLow,
+        high: field.criticalHigh,
+      })
+      if (
+        evalRes.level === 'low' ||
+        evalRes.level === 'high' ||
+        evalRes.level === 'critical' ||
+        evalRes.level === 'abnormal'
+      ) {
         alerts.push(`${field.label}: ${String(input.resultValues[field.key])} (${evalRes.label})`)
       }
     }
@@ -787,13 +863,17 @@ export const limsStore = {
     requests[idx] = updated
     writeStoredRequests(requests)
     enqueueOfflineSync('lab_request', 'update', updated.id)
-    if (input.mode === 'approve_and_sign' || input.mode === 'submit_for_approval') {
+    if (input.mode === 'draft' || input.mode === 'approve_and_sign' || input.mode === 'submit_for_approval') {
       this.logActivity({
-        category: 'lab',
-        severity: alerts.length > 0 ? 'warning' : 'info',
+        category: isRadiology ? 'radiology' : 'lab',
+        severity: alerts.some((alert) => alert.includes('CRITICAL')) ? 'flag' : alerts.length > 0 ? 'warning' : 'info',
         actorName: input.actor.fullName,
         actorRole: input.actor.role,
-        action: input.mode === 'approve_and_sign' ? 'Report Signed' : 'Submitted for MLS Approval',
+        action: input.mode === 'approve_and_sign'
+          ? isRadiology ? 'Radiology Report Signed' : 'Report Signed'
+          : input.mode === 'submit_for_approval'
+            ? isRadiology ? 'Submitted for Radiologist Approval' : 'Submitted for MLS Approval'
+            : 'Results Draft Saved',
         summary: `${updated.requestNumber} · ${updated.template.name} for ${updated.patient.fullName}${alerts.length > 0 ? ` (${alerts.length} flagged value(s))` : ''}.`,
       })
     }
@@ -834,7 +914,12 @@ export const limsStore = {
       const existing = this.listActivityLogs()
       const next = [entry, ...existing].slice(0, 500)
       window.localStorage.setItem(STORAGE_KEYS.activityLogs, JSON.stringify(next))
+      const pending = this.getPendingActivityLogIds()
+      if (!pending.includes(entry.id)) {
+        window.localStorage.setItem(STORAGE_KEYS.activityOutbox, JSON.stringify([...pending, entry.id].slice(-500)))
+      }
       window.dispatchEvent(new Event(LIMS_DATA_UPDATED_EVENT))
+      window.dispatchEvent(new CustomEvent<ActivityLogItem>(NEW_NOTIFICATION_EVENT, { detail: entry }))
     } catch {
       // Ignore
     }
@@ -875,6 +960,57 @@ export const limsStore = {
         createdAt: '2026-12-28T08:08:00.000Z',
       },
     ]
+  },
+
+  getPendingActivityLogIds(): string[] {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEYS.activityOutbox)
+      if (raw !== null) {
+        const parsed = JSON.parse(raw) as string[]
+        return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : []
+      }
+      const existingIds = this.listActivityLogs().map((log) => log.id)
+      window.localStorage.setItem(STORAGE_KEYS.activityOutbox, JSON.stringify(existingIds))
+      return existingIds
+    } catch {
+      return []
+    }
+  },
+
+  getPendingActivityLogCount(): number {
+    return this.getPendingActivityLogIds().length
+  },
+
+  listPendingActivityLogs(): ActivityLogItem[] {
+    const pendingIds = new Set(this.getPendingActivityLogIds())
+    return this.listActivityLogs().filter((log) => pendingIds.has(log.id))
+  },
+
+  markActivityLogsSynced(ids: readonly string[]) {
+    if (ids.length === 0) return
+    const synced = new Set(ids)
+    const remaining = this.getPendingActivityLogIds().filter((id) => !synced.has(id))
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.activityOutbox, JSON.stringify(remaining))
+    } catch {
+      // Keep queued logs available for another sync attempt.
+    }
+  },
+
+  markRecentShiftActivitySynced(sinceMs: number) {
+    const serverManagedActions = new Set([
+      'Staff Sign In',
+      'Pharmacy Shift Started',
+      'Pharmacy Shift Resumed',
+      'Pharmacy Break Started',
+      'Pharmacy Shift Ended',
+      'Pharmacy Shift Handed Over',
+      'Pharmacy Shift Auto-Closed',
+    ])
+    const ids = this.listPendingActivityLogs()
+      .filter((log) => Date.parse(log.createdAt) >= sinceMs && serverManagedActions.has(log.action))
+      .map((log) => log.id)
+    this.markActivityLogsSynced(ids)
   },
 
   listAuditRecords(): AuditRecord[] {

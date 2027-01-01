@@ -1,4 +1,8 @@
 import { useMemo, useState, type FormEvent } from 'react'
+import {
+  SweetConfirmModal,
+  type SweetConfirmConfig,
+} from '../components/portal/SweetConfirmModal'
 import { Icon } from '../components/ui/Icon'
 import { useAuth } from '../context/useAuth'
 import { formatNaira } from '../data/labTests'
@@ -9,6 +13,7 @@ import type {
   TemplateFieldType,
   TemplateFormType,
 } from '../types/lims'
+import { evaluateFieldValue } from '../utils/clinicalFlags'
 
 const CATEGORIES = [
   'All',
@@ -16,6 +21,7 @@ const CATEGORIES = [
   'Chemical Pathology',
   'Microbiology',
   'Serology',
+  'Radiology',
 ] as const
 
 const FIELD_TYPES: readonly TemplateFieldType[] = [
@@ -77,7 +83,9 @@ export function LabStudioPage() {
   // Full Template Editor Drawer/Modal
   const [editing, setEditing] = useState<LabTemplate | null>(null)
   const [isNewDraft, setIsNewDraft] = useState(false)
+  const [confirmConfig, setConfirmConfig] = useState<SweetConfirmConfig | null>(null)
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
+  const [previewValues, setPreviewValues] = useState<Record<string, string>>({})
 
   const showToast = (type: 'ok' | 'err', text: string) => {
     setToast({ type, text })
@@ -109,21 +117,39 @@ export function LabStudioPage() {
   }
 
   const saveQuickPrice = (tpl: LabTemplate) => {
-    try {
-      const updated = limsStore.updateTemplatePrice(tpl.id, Number(quickPriceValue), user)
-      setQuickPriceId(null)
-      refresh()
-      showToast(
-        'ok',
-        `Updated ${updated.name} to ${formatNaira(updated.priceNgn)} — live on the public price list.`,
-      )
-    } catch (err) {
-      showToast('err', err instanceof Error ? err.message : 'Could not update price.')
-    }
+    const nextPrice = Math.max(0, Math.round(Number(quickPriceValue) || 0))
+    setConfirmConfig({
+      tone: 'warning',
+      title: 'Are you sure you want to change this price?',
+      message: 'The new Naira price will update immediately on both Reception and the public Fast2Care website.',
+      details: [
+        { label: 'Test', value: tpl.name },
+        { label: 'Current Price', value: formatNaira(tpl.priceNgn) },
+        { label: 'New Price', value: formatNaira(nextPrice), highlight: true },
+      ],
+      confirmLabel: 'Yes, Update Price',
+      cancelLabel: 'Cancel',
+      onConfirm: () => {
+        try {
+          const updated = limsStore.updateTemplatePrice(tpl.id, nextPrice, user)
+          setConfirmConfig(null)
+          setQuickPriceId(null)
+          refresh()
+          showToast(
+            'ok',
+            `Updated ${updated.name} to ${formatNaira(updated.priceNgn)} — live on the public price list.`,
+          )
+        } catch (err) {
+          setConfirmConfig(null)
+          showToast('err', err instanceof Error ? err.message : 'Could not update price.')
+        }
+      },
+    })
   }
 
   const openEditor = (tpl: LabTemplate) => {
     setIsNewDraft(false)
+    setPreviewValues({})
     setEditing({
       ...tpl,
       fields: tpl.fields.map((f) => ({ ...f, options: f.options ? [...f.options] : undefined })),
@@ -132,6 +158,7 @@ export function LabStudioPage() {
 
   const openNewTemplate = () => {
     setIsNewDraft(true)
+    setPreviewValues({})
     setEditing(createBlankTemplate())
   }
 
@@ -142,19 +169,39 @@ export function LabStudioPage() {
       showToast('err', 'Please enter a test name.')
       return
     }
-    try {
-      const saved = limsStore.saveTemplate(editing, user)
-      setEditing(null)
-      refresh()
-      showToast(
-        'ok',
-        isNewDraft
-          ? `Created "${saved.name}" (${formatNaira(saved.priceNgn)}) and synced to front page.`
-          : `Saved changes to "${saved.name}".`,
-      )
-    } catch (err) {
-      showToast('err', err instanceof Error ? err.message : 'Unable to save template.')
-    }
+    const target = editing
+    setConfirmConfig({
+      tone: 'confirm',
+      title: isNewDraft
+        ? 'Are you sure you want to create this new template?'
+        : 'Are you sure you want to save template changes?',
+      message: 'This template will be available immediately in Reception and Laboratory.',
+      details: [
+        { label: 'Test Name', value: target.name.trim() },
+        { label: 'Department', value: target.category },
+        { label: 'Fields', value: `${target.fields.length} parameter(s)` },
+        { label: 'Price', value: formatNaira(target.priceNgn), highlight: true },
+      ],
+      confirmLabel: isNewDraft ? 'Yes, Create Template' : 'Yes, Save Changes',
+      cancelLabel: 'Keep Editing',
+      onConfirm: () => {
+        try {
+          const saved = limsStore.saveTemplate(target, user)
+          setConfirmConfig(null)
+          setEditing(null)
+          refresh()
+          showToast(
+            'ok',
+            isNewDraft
+              ? `Created "${saved.name}" (${formatNaira(saved.priceNgn)}) and synced to front page.`
+              : `Saved changes to "${saved.name}".`,
+          )
+        } catch (err) {
+          setConfirmConfig(null)
+          showToast('err', err instanceof Error ? err.message : 'Unable to save template.')
+        }
+      },
+    })
   }
 
   const updateField = (idx: number, patch: Partial<LabTemplateField>) => {
@@ -195,7 +242,7 @@ export function LabStudioPage() {
     try {
       limsStore.resetTemplatesToDefault(user)
       refresh()
-      showToast('ok', 'Restored all 47 official Fast2Care Kano templates & default Naira prices.')
+      showToast('ok', 'Restored all 50 seeded laboratory and radiology templates with configured prices.')
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Unable to reset.')
     }
@@ -525,6 +572,21 @@ export function LabStudioPage() {
                         onChange={(e) => updateField(idx, { referenceRange: e.target.value })}
                         aria-label="Reference range"
                       />
+                      {field.type === 'number' && (
+                        <div className="studio-critical-range">
+                          <label>
+                            Critical low
+                            <input type="number" step="any" placeholder="Unset" value={field.criticalLow ?? ''}
+                              onChange={(e) => updateField(idx, { criticalLow: e.target.value === '' ? undefined : Number(e.target.value) })} />
+                          </label>
+                          <label>
+                            Critical high
+                            <input type="number" step="any" placeholder="Unset" value={field.criticalHigh ?? ''}
+                              onChange={(e) => updateField(idx, { criticalHigh: e.target.value === '' ? undefined : Number(e.target.value) })} />
+                          </label>
+                          <small>Only enter lab-approved critical limits.</small>
+                        </div>
+                      )}
                       {field.type === 'select' && (
                         <input
                           type="text"
@@ -556,6 +618,31 @@ export function LabStudioPage() {
                 </div>
               </div>
 
+              <section className="studio-live-preview" aria-live="polite">
+                <div className="studio-fields-head">
+                  <h3>Live Report Preview</h3>
+                  <span>Example results update as you type</span>
+                </div>
+                <div className="studio-preview-paper">
+                  <div className="studio-preview-title">{editing.reportTitle || 'FAST2CARE REPORT'}</div>
+                  <p>{editing.name || 'New test'} · {editing.specimen || 'Specimen not set'} · {new Date().toLocaleDateString('en-NG')}</p>
+                  <div className="studio-preview-fields">
+                    {editing.fields.map((field) => (
+                      <label key={field.key}>
+                        <span>{field.label}<small>{field.unit ? ` · ${field.unit}` : ''}{field.referenceRange ? ` · Ref ${field.referenceRange}` : ''}</small></span>
+                        <input value={previewValues[field.key] ?? ''} placeholder="Enter preview result"
+                          onChange={(e) => setPreviewValues((prev) => ({ ...prev, [field.key]: e.target.value }))} />
+                        {(() => {
+                          const status = evaluateFieldValue(previewValues[field.key], field.referenceRange, { low: field.criticalLow, high: field.criticalHigh })
+                          return status.label ? <em className={`flag-pill flag-${status.level}`}>{status.label}</em> : null
+                        })()}
+                      </label>
+                    ))}
+                  </div>
+                  <div className="studio-preview-sign">Prepared by ____________________ <span>Scientist / Technician signature ____________________</span></div>
+                </div>
+              </section>
+
               <div className="studio-modal-foot">
                 <button
                   type="button"
@@ -573,6 +660,7 @@ export function LabStudioPage() {
           </div>
         </div>
       )}
+      <SweetConfirmModal config={confirmConfig} onClose={() => setConfirmConfig(null)} />
     </div>
   )
 }
