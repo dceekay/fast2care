@@ -3,7 +3,12 @@ import { Link } from 'react-router-dom'
 import { Icon } from '../components/ui/Icon'
 import { formatNaira } from '../data/labTests'
 import { LIMS_DATA_UPDATED_EVENT, limsStore } from '../services/limsStore'
-import { pharmacyDb, type PharmacyMedicine, type PharmacySale } from '../services/pharmacyDb'
+import {
+  pharmacyDb,
+  type PharmacyMedicine,
+  type PharmacySale,
+  type PharmacyStockIntake,
+} from '../services/pharmacyDb'
 import type { ActivityCategory, ActivityLogItem, AuditRecord, LabRequest } from '../types/lims'
 
 type Timeframe = 'daily' | 'weekly' | 'monthly' | 'all'
@@ -18,6 +23,7 @@ const LOG_FILTER_CATS: readonly ('all' | ActivityCategory)[] = [
   'all',
   'pharmacy',
   'lab',
+  'radiology',
   'inventory',
   'pricing',
   'audit',
@@ -73,6 +79,7 @@ export function AdminDashboardPage() {
   const [logs, setLogs] = useState<ActivityLogItem[]>(() => limsStore.listActivityLogs())
   const [medicines, setMedicines] = useState<PharmacyMedicine[]>([])
   const [sales, setSales] = useState<PharmacySale[]>([])
+  const [stockIntakes, setStockIntakes] = useState<PharmacyStockIntake[]>([])
 
   const refreshSync = useCallback(() => {
     setRequests(limsStore.listRequests())
@@ -86,13 +93,15 @@ export function AdminDashboardPage() {
     let cancelled = false
     async function loadPharmacy() {
       try {
-        const [meds, saleList] = await Promise.all([
+        const [meds, saleList, intakeList] = await Promise.all([
           pharmacyDb.listMedicines(),
           pharmacyDb.listSales(),
+          pharmacyDb.listStockIntakes(),
         ])
         if (cancelled) return
         setMedicines(meds)
         setSales(saleList)
+        setStockIntakes(intakeList)
       } catch {
         // Ignore IndexedDB error
       }
@@ -317,11 +326,11 @@ export function AdminDashboardPage() {
         </div>
 
         <div className="dash-kpi-card">
-          <span>Pharmacy Stock Value</span>
+          <span>Pharmacy Stock &amp; Intakes</span>
           <strong className="mono-num">{formatNaira(analytics.stockValue)}</strong>
           <small>
-            {medicines.length} medicines ({analytics.lowStock} low stock) · {patientsCount} pts /{' '}
-            {templatesCount} lab tests
+            {medicines.length} items ({analytics.lowStock} low) ·{' '}
+            {stockIntakes.reduce((sum, i) => sum + i.unitsAdded, 0)} units received ({stockIntakes.length} GRN) · {patientsCount} pts / {templatesCount} tests
           </small>
         </div>
       </div>

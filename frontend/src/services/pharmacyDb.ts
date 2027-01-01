@@ -56,15 +56,39 @@ export type PharmacySale = {
 
 export type PharmacyOutboxEvent = {
   id: string
-  entity: 'medicine' | 'sale'
-  action: 'upsert' | 'sale_commit'
+  entity: 'medicine' | 'sale' | 'intake'
+  action: 'upsert' | 'sale_commit' | 'stock_intake'
   recordId: string
   status: 'pending' | 'synced'
   createdAt: string
 }
 
+export type PharmacyStockIntake = {
+  id: string
+  grnNumber: string
+  medicineId: string
+  sku: string
+  medicineName: string
+  unit: string
+  intakeType: 'restock' | 'opening_stock' | 'adjustment'
+  previousQty: number
+  unitsAdded: number
+  newQty: number
+  dateAdded: string // YYYY-MM-DD
+  batchNumber: string
+  expiryDate: string // YYYY-MM-DD
+  supplierName: string
+  invoiceRef: string
+  unitCostNgn: number
+  totalCostNgn: number
+  notes: string
+  receivedBy: string
+  syncStatus: 'pending' | 'synced'
+  createdAt: string
+}
+
 const DB_NAME = 'fast2care_pharmacy_offline_db'
-const DB_VERSION = 1
+const DB_VERSION = 2
 
 export const PHARMACY_SYNCED_EVENT = 'f2c:pharmacy-synced'
 
@@ -1203,6 +1227,12 @@ function openDb(): Promise<IDBDatabase> {
         const outStore = db.createObjectStore('syncOutbox', { keyPath: 'id' })
         outStore.createIndex('status', 'status', { unique: false })
       }
+      if (!db.objectStoreNames.contains('stockIntakes')) {
+        const intakeStore = db.createObjectStore('stockIntakes', { keyPath: 'id' })
+        intakeStore.createIndex('medicineId', 'medicineId', { unique: false })
+        intakeStore.createIndex('dateAdded', 'dateAdded', { unique: false })
+        intakeStore.createIndex('createdAt', 'createdAt', { unique: false })
+      }
     }
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error ?? new Error('IndexedDB unavailable'))
@@ -1410,6 +1440,14 @@ export const pharmacyDb = {
     return (items as PharmacySale[]).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   },
 
+  async listStockIntakes(): Promise<PharmacyStockIntake[]> {
+    const db = await openDb()
+    const tx = db.transaction('stockIntakes', 'readonly')
+    const items = await txPromise(tx.objectStore('stockIntakes').getAll())
+    db.close()
+    return (items as PharmacyStockIntake[]).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  },
+
   async getPendingOutboxCount(): Promise<number> {
     const db = await openDb()
     const tx = db.transaction('syncOutbox', 'readonly')
@@ -1419,23 +1457,31 @@ export const pharmacyDb = {
   },
 
   async upsertMedicine(
-    input: Omit<PharmacyMedicine, 'updatedAt'>,
+    input: Omit<PharmacyMedicine, 'updatedAt'> & {
+      supplierName?: string
+      invoiceRef?: string
+      dateAdded?: string
+      notes?: string
+    },
     actor: StaffUser | null,
   ): Promise<PharmacyMedicine> {
     if (!actor || !actor.permissions.includes('users.manage')) {
       throw new Error('Only Admin accounts can add or edit pharmacy stock.')
     }
+    const { supplierName, invoiceRef, dateAdded, notes, ...medFields } = input
     const db = await openDb()
-    const tx = db.transaction(['medicines', 'syncOutbox'], 'readwrite')
+    const tx = db.transaction(['medicines', 'stockIntakes', 'syncOutbox'], 'readwrite')
     const medStore = tx.objectStore('medicines')
-    const existing = (await txPromise(medStore.get(input.id))) as PharmacyMedicine | undefined
+    const existing = (await txPromise(medStore.get(medFields.id))) as PharmacyMedicine | undefined
+    const now = new Date().toISOString()
 
     const record: PharmacyMedicine = {
-      ...input,
-      sellingPriceNgn: Math.max(0, Math.round(input.sellingPriceNgn)),
-      stockQty: Math.max(0, Math.round(input.stockQty)),
-      reorderLevel: Math.max(0, Math.round(input.reorderLevel)),
-      updatedAt: new Date().toISOString(),
+      ...medFields,
+      sellingPriceNgn: Math.max(0, Math.round(medFields.sellingPriceNgn)),
+      costPriceNgn: Math.max(0, Math.round(medFields.costPriceNgn)),
+      stockQty: Math.max(0, Math.round(medFields.stockQty)),
+      reorderLevel: Math.max(0, Math.round(medFields.reorderLevel)),
+      updatedAt: now,
     }
 
     medStore.put(record)
@@ -1445,59 +1491,191 @@ export const pharmacyDb = {
       action: 'upsert',
       recordId: record.id,
       status: 'pending',
-      createdAt: record.updatedAt,
+      createdAt: now,
     } satisfies PharmacyOutboxEvent)
+
+    let openingGrn: PharmacyStockIntake | null = null
+    if (!existing && record.stockQty > 0) {
+      openingGrn = {
+        id: `grn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        grnNumber: `F2C-GRN-${Math.floor(1000 + Math.random() * 8999)}`,
+        medicineId: record.id,
+        sku: record.sku,
+        medicineName: record.name,
+        unit: record.unit,
+        intakeType: 'opening_stock',
+        previousQty: 0,
+        unitsAdded: record.stockQty,
+        newQty: record.stockQty,
+        dateAdded: dateAdded || now.slice(0, 10),
+        batchNumber: record.batchNumber,
+        expiryDate: record.expiryDate,
+        supplierName: (supplierName ?? '').trim() || 'Direct Pharmacy Stock',
+        invoiceRef: (invoiceRef ?? '').trim(),
+        unitCostNgn: record.costPriceNgn,
+        totalCostNgn: record.costPriceNgn * record.stockQty,
+        notes: (notes ?? '').trim() || 'Initial product registration & opening stock',
+        receivedBy: actor.fullName,
+        syncStatus: 'pending',
+        createdAt: now,
+      }
+      tx.objectStore('stockIntakes').put(openingGrn)
+      tx.objectStore('syncOutbox').put({
+        id: `out-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        entity: 'intake',
+        action: 'stock_intake',
+        recordId: openingGrn.id,
+        status: 'pending',
+        createdAt: now,
+      } satisfies PharmacyOutboxEvent)
+    }
 
     await waitTx(tx)
     db.close()
     limsStore.logActivity({
       category: 'inventory',
-      actorName: actor?.fullName ?? 'Pharmacist',
-      actorRole: actor?.role ?? 'pharmacist',
-      action: existing ? 'Medicine Updated' : 'New Medicine Added',
-      summary: `${record.name} (${record.sku}${record.barcode ? ` · ${record.barcode}` : ''}) · Stock ${record.stockQty} · ₦${record.sellingPriceNgn.toLocaleString('en-NG')}.`,
-      amountNgn: record.sellingPriceNgn,
+      actorName: actor.fullName,
+      actorRole: actor.role,
+      action: existing ? 'Medicine Updated' : 'New Medicine & Opening Stock',
+      summary: `${record.name} (${record.sku}${openingGrn ? ` · ${openingGrn.grnNumber}` : ''}) · +${record.stockQty} ${record.unit} on ${dateAdded || now.slice(0, 10)} · Sell ₦${record.sellingPriceNgn.toLocaleString('en-NG')}.`,
+      amountNgn: openingGrn ? openingGrn.totalCostNgn : record.sellingPriceNgn,
     })
     return record
   },
 
-  async restockMedicine(id: string, addQty: number, actor?: StaffUser | null): Promise<PharmacyMedicine> {
+  /**
+   * Protocol-compliant Goods Received Note (GRN) stock intake:
+   * Atomically updates shelf stock, batch/expiry, cost/price, writes an immutable
+   * stock intake ledger entry (date added, units added, supplier, invoice, actor),
+   * queues MySQL sync, and logs an interconnected Admin/Auditor activity entry.
+   */
+  async receiveStock(
+    input: {
+      medicineId: string
+      unitsAdded: number
+      dateAdded: string
+      batchNumber?: string
+      expiryDate?: string
+      supplierName: string
+      invoiceRef?: string
+      unitCostNgn?: number
+      sellingPriceNgn?: number
+      notes?: string
+    },
+    actor: StaffUser | null,
+  ): Promise<{ medicine: PharmacyMedicine; intake: PharmacyStockIntake }> {
     if (!actor || !actor.permissions.includes('users.manage')) {
-      throw new Error('Only Admin accounts can add new stock.')
+      throw new Error('Only Admin accounts can receive and add pharmacy stock.')
     }
-    const delta = Math.max(1, Math.round(addQty))
+    const delta = Math.round(input.unitsAdded)
+    if (!Number.isFinite(delta) || delta <= 0) {
+      throw new Error('Units added must be at least 1.')
+    }
     const db = await openDb()
-    const tx = db.transaction(['medicines', 'syncOutbox'], 'readwrite')
+    const tx = db.transaction(['medicines', 'stockIntakes', 'syncOutbox'], 'readwrite')
     const medStore = tx.objectStore('medicines')
-    const existing = (await txPromise(medStore.get(id))) as PharmacyMedicine | undefined
+    const existing = (await txPromise(medStore.get(input.medicineId))) as
+      | PharmacyMedicine
+      | undefined
     if (!existing) {
       db.close()
-      throw new Error('Medicine not found in offline inventory.')
+      throw new Error('Medicine not found in pharmacy inventory.')
     }
+
+    const now = new Date().toISOString()
+    const cleanDate = input.dateAdded.trim() || now.slice(0, 10)
+    const nextBatch = (input.batchNumber ?? '').trim() || existing.batchNumber
+    const nextExpiry = (input.expiryDate ?? '').trim() || existing.expiryDate
+    const nextCost =
+      typeof input.unitCostNgn === 'number' && Number.isFinite(input.unitCostNgn) && input.unitCostNgn >= 0
+        ? Math.round(input.unitCostNgn)
+        : existing.costPriceNgn
+    const nextSelling =
+      typeof input.sellingPriceNgn === 'number' &&
+      Number.isFinite(input.sellingPriceNgn) &&
+      input.sellingPriceNgn >= 0
+        ? Math.round(input.sellingPriceNgn)
+        : existing.sellingPriceNgn
+
     const updated: PharmacyMedicine = {
       ...existing,
       stockQty: existing.stockQty + delta,
-      updatedAt: new Date().toISOString(),
+      batchNumber: nextBatch,
+      expiryDate: nextExpiry,
+      costPriceNgn: nextCost,
+      sellingPriceNgn: nextSelling,
+      updatedAt: now,
     }
+
+    const intake: PharmacyStockIntake = {
+      id: `grn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      grnNumber: `F2C-GRN-${Math.floor(1000 + Math.random() * 8999)}`,
+      medicineId: updated.id,
+      sku: updated.sku,
+      medicineName: updated.name,
+      unit: updated.unit,
+      intakeType: 'restock',
+      previousQty: existing.stockQty,
+      unitsAdded: delta,
+      newQty: updated.stockQty,
+      dateAdded: cleanDate,
+      batchNumber: nextBatch,
+      expiryDate: nextExpiry,
+      supplierName: input.supplierName.trim() || 'Direct Supplier',
+      invoiceRef: (input.invoiceRef ?? '').trim(),
+      unitCostNgn: nextCost,
+      totalCostNgn: nextCost * delta,
+      notes: (input.notes ?? '').trim(),
+      receivedBy: actor.fullName,
+      syncStatus: 'pending',
+      createdAt: now,
+    }
+
     medStore.put(updated)
+    tx.objectStore('stockIntakes').put(intake)
     tx.objectStore('syncOutbox').put({
       id: `out-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       entity: 'medicine',
       action: 'upsert',
       recordId: updated.id,
       status: 'pending',
-      createdAt: updated.updatedAt,
+      createdAt: now,
     } satisfies PharmacyOutboxEvent)
+    tx.objectStore('syncOutbox').put({
+      id: `out-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      entity: 'intake',
+      action: 'stock_intake',
+      recordId: intake.id,
+      status: 'pending',
+      createdAt: now,
+    } satisfies PharmacyOutboxEvent)
+
     await waitTx(tx)
     db.close()
+
     limsStore.logActivity({
       category: 'inventory',
-      actorName: actor?.fullName ?? 'Pharmacist',
-      actorRole: actor?.role ?? 'pharmacist',
-      action: 'Stock Restocked',
-      summary: `Added +${delta} units to ${updated.name} (new stock: ${updated.stockQty}).`,
+      actorName: actor.fullName,
+      actorRole: actor.role,
+      action: 'Stock Received (GRN)',
+      summary: `${intake.grnNumber} · +${delta} ${updated.unit} of ${updated.name} (${existing.stockQty} → ${updated.stockQty}) on ${cleanDate} · Supplier: ${intake.supplierName}${intake.invoiceRef ? ` (Inv: ${intake.invoiceRef})` : ''} · Batch ${nextBatch}.`,
+      amountNgn: intake.totalCostNgn,
     })
-    return updated
+
+    return { medicine: updated, intake }
+  },
+
+  async restockMedicine(id: string, addQty: number, actor?: StaffUser | null): Promise<PharmacyMedicine> {
+    const res = await this.receiveStock(
+      {
+        medicineId: id,
+        unitsAdded: addQty,
+        dateAdded: new Date().toISOString().slice(0, 10),
+        supplierName: 'Direct Restock',
+      },
+      actor ?? null,
+    )
+    return res.medicine
   },
 
   /**
@@ -1587,14 +1765,22 @@ export const pharmacyDb = {
 
   async markAllSynced(): Promise<void> {
     const db = await openDb()
-    const tx = db.transaction(['sales', 'syncOutbox'], 'readwrite')
+    const tx = db.transaction(['sales', 'stockIntakes', 'syncOutbox'], 'readwrite')
     const saleStore = tx.objectStore('sales')
+    const intakeStore = tx.objectStore('stockIntakes')
     const outStore = tx.objectStore('syncOutbox')
 
     const sales = (await txPromise(saleStore.getAll())) as PharmacySale[]
     for (const s of sales) {
       if (s.syncStatus !== 'synced') {
         saleStore.put({ ...s, syncStatus: 'synced' })
+      }
+    }
+
+    const intakes = (await txPromise(intakeStore.getAll())) as PharmacyStockIntake[]
+    for (const i of intakes) {
+      if (i.syncStatus !== 'synced') {
+        intakeStore.put({ ...i, syncStatus: 'synced' })
       }
     }
 
@@ -1611,13 +1797,18 @@ export const pharmacyDb = {
   },
 
   async exportBackupJson(): Promise<string> {
-    const [medicines, sales] = await Promise.all([this.listMedicines(), this.listSales()])
+    const [medicines, sales, stockIntakes] = await Promise.all([
+      this.listMedicines(),
+      this.listSales(),
+      this.listStockIntakes(),
+    ])
     return JSON.stringify(
       {
         exportedAt: new Date().toISOString(),
         branch: 'Fast2Care Rijiyar Zaki, Kano',
         medicines,
         sales,
+        stockIntakes,
       },
       null,
       2,

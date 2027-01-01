@@ -1318,6 +1318,41 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
     }
   });
 
+  router.get("/pharmacy/intakes", requireAuth, requirePerm(["pharmacy.read", "audit.review", "users.manage"]), async (_req, res, next) => {
+    try {
+      const [rows] = await pool.query<RowDataPacket[]>(
+        "SELECT * FROM pharmacy_stock_intakes ORDER BY created_at DESC LIMIT 300",
+      );
+      res.json({
+        intakes: rows.map((row) => ({
+          id: String(row.id),
+          grnNumber: String(row.grn_number),
+          medicineId: String(row.medicine_id),
+          sku: String(row.sku),
+          medicineName: String(row.medicine_name),
+          unit: String(row.unit),
+          intakeType: String(row.intake_type),
+          previousQty: Number(row.previous_qty),
+          unitsAdded: Number(row.units_added),
+          newQty: Number(row.new_qty),
+          dateAdded: String(row.date_added),
+          batchNumber: String(row.batch_number ?? ""),
+          expiryDate: String(row.expiry_date ?? ""),
+          supplierName: String(row.supplier_name ?? ""),
+          invoiceRef: String(row.invoice_ref ?? ""),
+          unitCostNgn: Number(row.unit_cost_ngn),
+          totalCostNgn: Number(row.total_cost_ngn),
+          notes: String(row.notes ?? ""),
+          receivedBy: String(row.received_by),
+          syncStatus: "synced" as const,
+          createdAt: new Date(row.created_at).toISOString(),
+        })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.post(
     "/pharmacy/sync",
     requireAuth,
@@ -1329,6 +1364,7 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
           .object({
             medicines: z.array(z.record(z.string(), z.unknown())).optional().default([]),
             sales: z.array(z.record(z.string(), z.unknown())).optional().default([]),
+            stockIntakes: z.array(z.record(z.string(), z.unknown())).optional().default([]),
           })
           .parse(req.body);
 
@@ -1437,11 +1473,50 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
           }
         }
 
+        let syncedIntakes = 0;
+        for (const intake of body.stockIntakes) {
+          const createdDate =
+            typeof intake.createdAt === "string" && !Number.isNaN(Date.parse(intake.createdAt))
+              ? new Date(intake.createdAt)
+              : new Date();
+          const [resIntake] = await conn.query(
+            `INSERT IGNORE INTO pharmacy_stock_intakes
+             (id, grn_number, medicine_id, sku, medicine_name, unit, intake_type, previous_qty, units_added, new_qty, date_added, batch_number, expiry_date, supplier_name, invoice_ref, unit_cost_ngn, total_cost_ngn, notes, received_by, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              String(intake.id),
+              String(intake.grnNumber),
+              String(intake.medicineId),
+              String(intake.sku ?? ""),
+              String(intake.medicineName ?? ""),
+              String(intake.unit ?? "Pack"),
+              String(intake.intakeType ?? "restock"),
+              Number(intake.previousQty ?? 0),
+              Number(intake.unitsAdded ?? 0),
+              Number(intake.newQty ?? 0),
+              String(intake.dateAdded ?? createdDate.toISOString().slice(0, 10)),
+              String(intake.batchNumber ?? ""),
+              String(intake.expiryDate ?? ""),
+              String(intake.supplierName ?? ""),
+              String(intake.invoiceRef ?? ""),
+              Number(intake.unitCostNgn ?? 0),
+              Number(intake.totalCostNgn ?? 0),
+              String(intake.notes ?? ""),
+              String(intake.receivedBy ?? "Admin"),
+              createdDate,
+            ],
+          );
+          if ((resIntake as { affectedRows?: number }).affectedRows) {
+            syncedIntakes += 1;
+          }
+        }
+
         await conn.commit();
         res.json({
           status: "synced",
           syncedMedicines: body.medicines.length,
           syncedSales,
+          syncedIntakes,
         });
       } catch (err) {
         await conn.rollback();

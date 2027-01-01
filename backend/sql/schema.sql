@@ -159,3 +159,30 @@ CREATE TABLE IF NOT EXISTS audit_verdicts (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_audit_target (target_type, target_id)
 );
+
+
+CREATE TABLE IF NOT EXISTS pharmacy_stock_intakes (
+  id VARCHAR(64) PRIMARY KEY,
+  grn_number VARCHAR(40) NOT NULL UNIQUE,
+  medicine_id VARCHAR(64) NOT NULL,
+  sku VARCHAR(40) NOT NULL,
+  medicine_name VARCHAR(200) NOT NULL,
+  unit VARCHAR(40) NOT NULL DEFAULT 'Pack',
+  intake_type VARCHAR(24) NOT NULL DEFAULT 'restock',
+  previous_qty INT NOT NULL DEFAULT 0,
+  units_added INT NOT NULL,
+  new_qty INT NOT NULL,
+  date_added VARCHAR(20) NOT NULL,
+  batch_number VARCHAR(64) NOT NULL DEFAULT '',
+  expiry_date VARCHAR(20) NOT NULL DEFAULT '',
+  supplier_name VARCHAR(160) NOT NULL DEFAULT '',
+  invoice_ref VARCHAR(80) NOT NULL DEFAULT '',
+  unit_cost_ngn INT NOT NULL DEFAULT 0,
+  total_cost_ngn INT NOT NULL DEFAULT 0,
+  notes TEXT NOT NULL,
+  received_by VARCHAR(160) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_intake_med (medicine_id),
+  INDEX idx_intake_date (date_added),
+  INDEX idx_intake_created (created_at)
+);

@@ -8,7 +8,12 @@ import { useAuth } from '../context/useAuth'
 import { formatNaira } from '../data/labTests'
 import { LIMS_DATA_UPDATED_EVENT, limsStore } from '../services/limsStore'
 import { sendAppNotification } from '../services/notifications'
-import { pharmacyDb, type PharmacyMedicine, type PharmacySale } from '../services/pharmacyDb'
+import {
+  pharmacyDb,
+  type PharmacyMedicine,
+  type PharmacySale,
+  type PharmacyStockIntake,
+} from '../services/pharmacyDb'
 import { playOneShotChime } from '../services/soundAlert'
 import type { ActivityCategory, ActivityLogItem, AuditRecord, LabRequest } from '../types/lims'
 
@@ -16,7 +21,7 @@ type AuditTab = 'transactions' | 'stock' | 'logs'
 
 type UnifiedTransaction = {
   key: string
-  targetType: 'pharmacy_sale' | 'lab_request'
+  targetType: 'pharmacy_sale' | 'lab_request' | 'inventory_stock'
   targetId: string
   refCode: string
   title: string
@@ -31,6 +36,7 @@ const LOG_CATEGORIES: readonly ('all' | ActivityCategory)[] = [
   'all',
   'pharmacy',
   'lab',
+  'radiology',
   'inventory',
   'pricing',
   'audit',
@@ -43,6 +49,7 @@ export function AuditorPage() {
   const [tab, setTab] = useState<AuditTab>('transactions')
   const [medicines, setMedicines] = useState<PharmacyMedicine[]>([])
   const [sales, setSales] = useState<PharmacySale[]>([])
+  const [stockIntakes, setStockIntakes] = useState<PharmacyStockIntake[]>([])
   const [requests, setRequests] = useState<LabRequest[]>(() => limsStore.listRequests())
   const [audits, setAudits] = useState<AuditRecord[]>(() => limsStore.listAuditRecords())
   const [logs, setLogs] = useState<ActivityLogItem[]>(() => limsStore.listActivityLogs())
@@ -70,13 +77,15 @@ export function AuditorPage() {
     let cancelled = false
     async function loadPharmacy() {
       try {
-        const [meds, saleList] = await Promise.all([
+        const [meds, saleList, intakeList] = await Promise.all([
           pharmacyDb.listMedicines(),
           pharmacyDb.listSales(),
+          pharmacyDb.listStockIntakes(),
         ])
         if (cancelled) return
         setMedicines(meds)
         setSales(saleList)
+        setStockIntakes(intakeList)
       } catch {
         // Ignore if IndexedDB blocked
       }
@@ -124,18 +133,32 @@ export function AuditorPage() {
       createdAt: r.createdAt,
     }))
 
+    const intakeTx: UnifiedTransaction[] = stockIntakes.map((i) => ({
+      key: `inventory_stock:${i.id}`,
+      targetType: 'inventory_stock',
+      targetId: i.id,
+      refCode: i.grnNumber,
+      title: `Stock Intake (GRN) — ${i.medicineName} (+${i.unitsAdded} ${i.unit})`,
+      subtitle: `Date Added: ${i.dateAdded} · Shelf: ${i.previousQty} → ${i.newQty} · Supplier: ${i.supplierName}${i.invoiceRef ? ` (Inv ${i.invoiceRef})` : ''} · Batch ${i.batchNumber}`,
+      staffName: i.receivedBy,
+      paymentMethod: 'GRN STOCK',
+      amountNgn: i.totalCostNgn,
+      createdAt: i.createdAt,
+    }))
+
     const q = search.trim().toLowerCase()
-    return [...rxTx, ...labTx]
+    return [...rxTx, ...labTx, ...intakeTx]
       .filter((tx) => {
         if (!q) return true
         return (
           tx.refCode.toLowerCase().includes(q) ||
           tx.title.toLowerCase().includes(q) ||
+          tx.subtitle.toLowerCase().includes(q) ||
           tx.staffName.toLowerCase().includes(q)
         )
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  }, [sales, requests, search])
+  }, [sales, requests, stockIntakes, search])
 
   const filteredMeds = useMemo(() => {
     const q = search.trim().toLowerCase()

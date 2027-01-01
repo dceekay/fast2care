@@ -52,6 +52,7 @@ import {
   pharmacyDb,
   type PharmacyMedicine,
   type PharmacySale,
+  type PharmacyStockIntake,
 } from '../services/pharmacyDb'
 import type { PaymentMethod } from '../types/lims'
 
@@ -152,6 +153,7 @@ export function PharmacyPage() {
   const [tab, setTab] = useState<PharmacyTab>('dashboard')
   const [medicines, setMedicines] = useState<PharmacyMedicine[]>([])
   const [sales, setSales] = useState<PharmacySale[]>([])
+  const [stockIntakes, setStockIntakes] = useState<PharmacyStockIntake[]>([])
   const [pendingSync, setPendingSync] = useState(0)
   const [loading, setLoading] = useState(true)
   const [isOnline, setIsOnline] = useState(() =>
@@ -186,10 +188,23 @@ export function PharmacyPage() {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash')
   const [receiptSale, setReceiptSale] = useState<PharmacySale | null>(null)
 
-  // Inventory filter & 3-Way Add Product modal
+  // Inventory filter, Stock History view & 3-Way Add Product modal
+  const [inventoryView, setInventoryView] = useState<'shelves' | 'history'>('shelves')
   const [stockFilter, setStockFilter] = useState<StockFilter>('all')
   const [showAddMed, setShowAddMed] = useState(false)
   const [intakeMode, setIntakeMode] = useState<IntakeMode>('photo')
+
+  // Receive Stock (GRN Protocol) Modal state
+  const [restockMed, setRestockMed] = useState<PharmacyMedicine | null>(null)
+  const [restockUnits, setRestockUnits] = useState('20')
+  const [restockDate, setRestockDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [restockBatch, setRestockBatch] = useState('')
+  const [restockExpiry, setRestockExpiry] = useState('')
+  const [restockSupplier, setRestockSupplier] = useState('')
+  const [restockInvoice, setRestockInvoice] = useState('')
+  const [restockCost, setRestockCost] = useState('')
+  const [restockPrice, setRestockPrice] = useState('')
+  const [restockNotes, setRestockNotes] = useState('')
 
   // Product form fields
   const [newName, setNewName] = useState('')
@@ -201,6 +216,9 @@ export function PharmacyPage() {
   const [newBatch, setNewBatch] = useState('')
   const [newExpiry, setNewExpiry] = useState('2027-12-31')
   const [newNafdac, setNewNafdac] = useState('')
+  const [newDateAdded, setNewDateAdded] = useState(() => new Date().toISOString().slice(0, 10))
+  const [newSupplier, setNewSupplier] = useState('')
+  const [newInvoice, setNewInvoice] = useState('')
   const [newQty, setNewQty] = useState('20')
   const [newReorder, setNewReorder] = useState('8')
   const [newCost, setNewCost] = useState('1000')
@@ -237,13 +255,15 @@ export function PharmacyPage() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [meds, saleList, outCount] = await Promise.all([
+      const [meds, saleList, intakeList, outCount] = await Promise.all([
         pharmacyDb.listMedicines(),
         pharmacyDb.listSales(),
+        pharmacyDb.listStockIntakes(),
         pharmacyDb.getPendingOutboxCount(),
       ])
       setMedicines(meds)
       setSales(saleList)
+      setStockIntakes(intakeList)
       setPendingSync(outCount)
     } catch {
       showToast('err', 'Could not open local storage for Pharmacy.')
@@ -256,14 +276,16 @@ export function PharmacyPage() {
     let cancelled = false
     async function init() {
       try {
-        const [meds, saleList, outCount] = await Promise.all([
+        const [meds, saleList, intakeList, outCount] = await Promise.all([
           pharmacyDb.listMedicines(),
           pharmacyDb.listSales(),
+          pharmacyDb.listStockIntakes(),
           pharmacyDb.getPendingOutboxCount(),
         ])
         if (cancelled) return
         setMedicines(meds)
         setSales(saleList)
+        setStockIntakes(intakeList)
         setPendingSync(outCount)
       } catch {
         if (!cancelled) showToast('err', 'Could not open local storage for Pharmacy.')
@@ -551,32 +573,86 @@ export function PharmacyPage() {
     })
   }
 
-  // Transaction 2: Restock Medicine (Sweet-Alert confirmation first!)
-  const handleAskRestock = (med: PharmacyMedicine, addAmount = 10) => {
+  // Transaction 2: Protocol-Compliant Receive Stock (GRN Modal + Sweet-Alert confirmation)
+  const openRestockModal = (med: PharmacyMedicine) => {
+    setRestockMed(med)
+    setRestockUnits('20')
+    setRestockDate(new Date().toISOString().slice(0, 10))
+    setRestockBatch(med.batchNumber)
+    setRestockExpiry(med.expiryDate)
+    setRestockSupplier('')
+    setRestockInvoice('')
+    setRestockCost(String(med.costPriceNgn))
+    setRestockPrice(String(med.sellingPriceNgn))
+    setRestockNotes('')
+  }
+
+  const handleReceiveStockSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!restockMed) return
+    const unitsNum = Math.round(Number(restockUnits) || 0)
+    if (unitsNum <= 0) {
+      showToast('err', 'Please enter at least 1 unit to add.')
+      return
+    }
+    const costNum = Math.max(0, Math.round(Number(restockCost) || 0))
+    const priceNum = Math.max(0, Math.round(Number(restockPrice) || 0))
+    const totalCost = unitsNum * costNum
+    const dateStr = restockDate.trim() || new Date().toISOString().slice(0, 10)
+    const supplierStr = restockSupplier.trim() || 'Direct Supplier'
+
     setConfirmConfig({
       tone: 'confirm',
-      title: 'Are you sure you want to add stock?',
-      message: `This will add +${addAmount} ${med.unit} to your pharmacy shelf count right away.`,
+      title: 'Confirm Stock Intake (GRN)?',
+      message: 'This will update shelf stock and save an official Goods Received record for Admin & Auditor review.',
       details: [
-        { label: 'Medicine', value: med.name },
-        { label: 'Current Stock', value: `${med.stockQty} ${med.unit}` },
-        { label: 'New Stock After Adding', value: `${med.stockQty + addAmount} ${med.unit}`, highlight: true },
+        { label: 'Medicine', value: restockMed.name },
+        { label: 'Date Added', value: dateStr },
+        { label: 'Units Added', value: `+${unitsNum} ${restockMed.unit}`, highlight: true },
+        {
+          label: 'Shelf Stock Change',
+          value: `${restockMed.stockQty} → ${restockMed.stockQty + unitsNum} ${restockMed.unit}`,
+        },
+        { label: 'Batch / Expiry', value: `${restockBatch.trim() || restockMed.batchNumber} · Exp ${restockExpiry || restockMed.expiryDate}` },
+        { label: 'Supplier', value: `${supplierStr}${restockInvoice.trim() ? ` (Inv: ${restockInvoice.trim()})` : ''}` },
+        { label: 'Total Cost Value', value: formatNaira(totalCost) },
       ],
-      confirmLabel: `Yes, Add +${addAmount}`,
-      cancelLabel: 'Cancel',
+      confirmLabel: `Yes, Receive +${unitsNum} Units`,
+      cancelLabel: 'Review Details',
       onConfirm: async () => {
         setConfirmBusy(true)
         try {
-          await pharmacyDb.restockMedicine(med.id, addAmount, user)
+          const { intake } = await pharmacyDb.receiveStock(
+            {
+              medicineId: restockMed.id,
+              unitsAdded: unitsNum,
+              dateAdded: dateStr,
+              batchNumber: restockBatch.trim() || restockMed.batchNumber,
+              expiryDate: restockExpiry || restockMed.expiryDate,
+              supplierName: supplierStr,
+              invoiceRef: restockInvoice.trim(),
+              unitCostNgn: costNum,
+              sellingPriceNgn: priceNum,
+              notes: restockNotes.trim(),
+            },
+            user,
+          )
           setConfirmConfig(null)
+          setRestockMed(null)
           await loadAll()
           if (navigator.onLine && apiBridge.getToken()) {
             void apiBridge.syncPharmacyToMySql().catch(() => {})
           }
-          showToast('ok', `Added +${addAmount} to ${med.name}.`)
+          void sendAppNotification({
+            title: `Stock Received — ${intake.grnNumber}`,
+            body: `+${intake.unitsAdded} ${intake.unit} of ${intake.medicineName} recorded on ${intake.dateAdded}.`,
+            tag: `grn-${intake.id}`,
+            url: '/portal/pharmacy',
+          })
+          showToast('ok', `Recorded ${intake.grnNumber}: +${intake.unitsAdded} ${intake.unit} added to ${intake.medicineName}.`)
         } catch (err) {
           setConfirmConfig(null)
-          showToast('err', err instanceof Error ? err.message : 'Could not add stock.')
+          showToast('err', err instanceof Error ? err.message : 'Could not receive stock.')
         } finally {
           setConfirmBusy(false)
         }
@@ -597,7 +673,9 @@ export function PharmacyPage() {
       details: [
         { label: 'Medicine Name', value: newName.trim() },
         { label: 'Category', value: newCat },
-        { label: 'Opening Stock', value: `${qtyNum} ${newUnit.trim() || 'Pack'}` },
+        { label: 'Date Added', value: newDateAdded || new Date().toISOString().slice(0, 10) },
+        { label: 'Opening Stock', value: `+${qtyNum} ${newUnit.trim() || 'Pack'}` },
+        ...(newSupplier.trim() ? [{ label: 'Supplier', value: newSupplier.trim() }] : []),
         { label: 'Selling Price', value: formatNaira(priceNum), highlight: true },
       ],
       confirmLabel: 'Yes, Save Medicine',
@@ -622,6 +700,9 @@ export function PharmacyPage() {
               costPriceNgn: Number(newCost) || 0,
               sellingPriceNgn: priceNum,
               discountEligible: newDiscountable,
+              dateAdded: newDateAdded || new Date().toISOString().slice(0, 10),
+              supplierName: newSupplier.trim(),
+              invoiceRef: newInvoice.trim(),
             },
             user,
           )
@@ -633,6 +714,8 @@ export function PharmacyPage() {
           setNewPhotoDataUrl('')
           setNewBatch('')
           setNewNafdac('')
+          setNewSupplier('')
+          setNewInvoice('')
           await loadAll()
           if (navigator.onLine && apiBridge.getToken()) {
             void apiBridge.syncPharmacyToMySql().catch(() => {})
@@ -1125,105 +1208,193 @@ export function PharmacyPage() {
             <div className="studio-cat-pills">
               <button
                 type="button"
-                className={stockFilter === 'all' ? 'studio-cat-pill active' : 'studio-cat-pill'}
-                onClick={() => setStockFilter('all')}
+                className={inventoryView === 'shelves' ? 'studio-cat-pill active' : 'studio-cat-pill'}
+                onClick={() => setInventoryView('shelves')}
               >
-                All Stock ({medicines.length})
+                Shelf Stock ({medicines.length})
               </button>
               <button
                 type="button"
-                className={stockFilter === 'low' ? 'studio-cat-pill active' : 'studio-cat-pill'}
-                onClick={() => setStockFilter('low')}
+                className={inventoryView === 'history' ? 'studio-cat-pill active' : 'studio-cat-pill'}
+                onClick={() => setInventoryView('history')}
               >
-                Running Low ({stats.lowStockCount})
-              </button>
-              <button
-                type="button"
-                className={stockFilter === 'expiring' ? 'studio-cat-pill active' : 'studio-cat-pill'}
-                onClick={() => setStockFilter('expiring')}
-              >
-                Expiring Soon ({stats.expiringCount})
+                Stock Intake Log ({stockIntakes.length})
               </button>
             </div>
             <div className="studio-search-box" style={{ minWidth: 240 }}>
               <Search size={17} />
               <input
                 type="search"
-                placeholder="Find medicine or supplement on shelves…"
+                placeholder={
+                  inventoryView === 'history'
+                    ? 'Search GRN, medicine, supplier, batch…'
+                    : 'Find medicine or supplement on shelves…'
+                }
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
           </div>
 
-          <div className="studio-cat-pills" style={{ marginBottom: 14 }}>
-            <button
-              type="button"
-              className={selectedCategory === 'all' ? 'studio-cat-pill active' : 'studio-cat-pill'}
-              onClick={() => setSelectedCategory('all')}
-            >
-              All Groups
-            </button>
-            {MED_CATEGORIES.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                className={selectedCategory === cat ? 'studio-cat-pill active' : 'studio-cat-pill'}
-                onClick={() => setSelectedCategory(cat)}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
-
-          <div className="queue-list">
-            {filteredMeds.map((med) => {
-              const low = med.stockQty <= med.reorderLevel
-              const exp = isExpiringSoon(med.expiryDate, 60)
-              return (
-                <div key={med.id} className="queue-row">
-                  <div className="rx-med-lead">
-                    {med.photoDataUrl && (
-                      <img
-                        src={med.photoDataUrl}
-                        alt={med.name}
-                        className="rx-pack-thumb"
-                        width={44}
-                        height={44}
-                      />
-                    )}
-                    <div>
-                      <div className="queue-top-tags">
-                        <span className="mono-num studio-code">{med.sku}</span>
-                        {med.barcode && <span className="mono-num studio-dept">{med.barcode}</span>}
-                        <span className="studio-dept">{med.category}</span>
-                        {low && <span className="flag-pill flag-high">Running Low</span>}
-                        {exp && (
-                          <span className="flag-pill flag-low">Expires {med.expiryDate}</span>
-                        )}
+          {inventoryView === 'history' ? (
+            stockIntakes.length === 0 ? (
+              <p className="portal-sub">
+                No stock intake records yet. Click <strong>Receive Stock</strong> on any medicine to record a delivery with date, units added, batch, and supplier.
+              </p>
+            ) : (
+              <div className="queue-list">
+                {stockIntakes
+                  .filter((intake) => {
+                    const q = search.trim().toLowerCase()
+                    if (!q) return true
+                    return (
+                      intake.grnNumber.toLowerCase().includes(q) ||
+                      intake.medicineName.toLowerCase().includes(q) ||
+                      intake.supplierName.toLowerCase().includes(q) ||
+                      intake.batchNumber.toLowerCase().includes(q) ||
+                      intake.invoiceRef.toLowerCase().includes(q)
+                    )
+                  })
+                  .map((intake) => (
+                    <div key={intake.id} className="queue-row">
+                      <div>
+                        <div className="queue-top-tags">
+                          <span className="mono-num studio-code">{intake.grnNumber}</span>
+                          <span className="req-status-pill st-completed">
+                            +{intake.unitsAdded} {intake.unit}
+                          </span>
+                          <span className="studio-dept">Date Added: {intake.dateAdded}</span>
+                          <span className="studio-dept">
+                            {intake.intakeType === 'opening_stock' ? 'Opening Stock' : 'Restock'}
+                          </span>
+                          <span
+                            className={
+                              intake.syncStatus === 'synced'
+                                ? 'req-status-pill st-completed'
+                                : 'req-status-pill st-pending'
+                            }
+                          >
+                            {intake.syncStatus === 'synced' ? 'Synced' : 'Local'}
+                          </span>
+                        </div>
+                        <strong>{intake.medicineName}</strong>
+                        <span className="queue-sub mono-num">
+                          Stock: {intake.previousQty} → {intake.newQty} {intake.unit} · Batch{' '}
+                          {intake.batchNumber} · Exp {intake.expiryDate} · Cost{' '}
+                          <strong>{formatNaira(intake.totalCostNgn)}</strong> ({formatNaira(intake.unitCostNgn)}/unit)
+                        </span>
+                        <span className="queue-sub">
+                          Supplier: {intake.supplierName}
+                          {intake.invoiceRef ? ` · Invoice ${intake.invoiceRef}` : ''} · Received by{' '}
+                          {intake.receivedBy}
+                          {intake.notes ? ` · “${intake.notes}”` : ''}
+                        </span>
                       </div>
-                      <strong>{med.name}</strong>
-                      <span className="queue-sub mono-num">
-                        In Stock: {med.stockQty} {med.unit} · Batch {med.batchNumber} · Exp{' '}
-                        {med.expiryDate} · <strong>{formatNaira(med.sellingPriceNgn)}</strong>
-                      </span>
                     </div>
-                  </div>
-                  {isAdmin && (
-                    <div className="studio-card-actions">
-                      <button
-                        type="button"
-                        className="btn-portal-ghost accent"
-                        onClick={() => handleAskRestock(med, 10)}
-                      >
-                        +10 Add Stock
-                      </button>
+                  ))}
+              </div>
+            )
+          ) : (
+            <>
+              <div className="studio-cat-pills" style={{ marginBottom: 10 }}>
+                <button
+                  type="button"
+                  className={stockFilter === 'all' ? 'studio-cat-pill active' : 'studio-cat-pill'}
+                  onClick={() => setStockFilter('all')}
+                >
+                  All Stock ({medicines.length})
+                </button>
+                <button
+                  type="button"
+                  className={stockFilter === 'low' ? 'studio-cat-pill active' : 'studio-cat-pill'}
+                  onClick={() => setStockFilter('low')}
+                >
+                  Running Low ({stats.lowStockCount})
+                </button>
+                <button
+                  type="button"
+                  className={stockFilter === 'expiring' ? 'studio-cat-pill active' : 'studio-cat-pill'}
+                  onClick={() => setStockFilter('expiring')}
+                >
+                  Expiring Soon ({stats.expiringCount})
+                </button>
+              </div>
+
+              <div className="studio-cat-pills" style={{ marginBottom: 14 }}>
+                <button
+                  type="button"
+                  className={selectedCategory === 'all' ? 'studio-cat-pill active' : 'studio-cat-pill'}
+                  onClick={() => setSelectedCategory('all')}
+                >
+                  All Groups
+                </button>
+                {MED_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    className={selectedCategory === cat ? 'studio-cat-pill active' : 'studio-cat-pill'}
+                    onClick={() => setSelectedCategory(cat)}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+
+              <div className="queue-list">
+                {filteredMeds.map((med) => {
+                  const low = med.stockQty <= med.reorderLevel
+                  const exp = isExpiringSoon(med.expiryDate, 60)
+                  const lastIntake = stockIntakes.find((i) => i.medicineId === med.id)
+                  return (
+                    <div key={med.id} className="queue-row">
+                      <div className="rx-med-lead">
+                        {med.photoDataUrl && (
+                          <img
+                            src={med.photoDataUrl}
+                            alt={med.name}
+                            className="rx-pack-thumb"
+                            width={44}
+                            height={44}
+                          />
+                        )}
+                        <div>
+                          <div className="queue-top-tags">
+                            <span className="mono-num studio-code">{med.sku}</span>
+                            {med.barcode && <span className="mono-num studio-dept">{med.barcode}</span>}
+                            <span className="studio-dept">{med.category}</span>
+                            {low && <span className="flag-pill flag-high">Running Low</span>}
+                            {exp && (
+                              <span className="flag-pill flag-low">Expires {med.expiryDate}</span>
+                            )}
+                          </div>
+                          <strong>{med.name}</strong>
+                          <span className="queue-sub mono-num">
+                            In Stock: {med.stockQty} {med.unit} · Batch {med.batchNumber} · Exp{' '}
+                            {med.expiryDate} · <strong>{formatNaira(med.sellingPriceNgn)}</strong>
+                            {lastIntake
+                              ? ` · Last Added: +${lastIntake.unitsAdded} on ${lastIntake.dateAdded}`
+                              : ''}
+                          </span>
+                        </div>
+                      </div>
+                      {isAdmin && (
+                        <div className="studio-card-actions">
+                          <button
+                            type="button"
+                            className="btn-portal-ghost accent"
+                            onClick={() => openRestockModal(med)}
+                          >
+                            <Plus size={14} />
+                            <span>Receive Stock</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
         </div>
       ) : (
         <div className="portal-card">
@@ -1453,10 +1624,10 @@ export function PharmacyPage() {
                             className="btn-portal-ghost accent"
                             onClick={() => {
                               closeAddModal()
-                              handleAskRestock(scannedMatch, 10)
+                              openRestockModal(scannedMatch)
                             }}
                           >
-                            +10 Add Stock
+                            Receive Stock
                           </button>
                         )}
                       </div>
@@ -1552,7 +1723,36 @@ export function PharmacyPage() {
                       />
                     </div>
                     <div className="form-field">
-                      <label htmlFor="med-qty">How Many In Stock?</label>
+                      <label htmlFor="med-date">Date Added</label>
+                      <input
+                        id="med-date"
+                        type="date"
+                        value={newDateAdded}
+                        onChange={(e) => setNewDateAdded(e.target.value)}
+                      />
+                    </div>
+                    <div className="form-field">
+                      <label htmlFor="med-supplier">Supplier / Distributor</label>
+                      <input
+                        id="med-supplier"
+                        type="text"
+                        placeholder="e.g. Fidson Kano Wholesale"
+                        value={newSupplier}
+                        onChange={(e) => setNewSupplier(e.target.value)}
+                      />
+                    </div>
+                    <div className="form-field">
+                      <label htmlFor="med-invoice">Invoice / Waybill No.</label>
+                      <input
+                        id="med-invoice"
+                        type="text"
+                        placeholder="Optional invoice ref"
+                        value={newInvoice}
+                        onChange={(e) => setNewInvoice(e.target.value)}
+                      />
+                    </div>
+                    <div className="form-field">
+                      <label htmlFor="med-qty">Units Added (Opening Stock)</label>
                       <input
                         id="med-qty"
                         type="number"
@@ -1613,6 +1813,181 @@ export function PharmacyPage() {
                 </form>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Protocol-Compliant Receive Stock (GRN) Modal */}
+      {restockMed && (
+        <div
+          className="studio-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Receive Pharmacy Stock"
+        >
+          <div className="studio-modal">
+            <div className="studio-modal-head">
+              <div>
+                <span className="portal-kicker">GOODS RECEIVED NOTE (GRN PROTOCOL)</span>
+                <h2>Receive Stock — {restockMed.name}</h2>
+              </div>
+              <button
+                type="button"
+                className="btn-portal-ghost"
+                onClick={() => setRestockMed(null)}
+              >
+                Close
+              </button>
+            </div>
+
+            <form className="studio-modal-body" onSubmit={handleReceiveStockSubmit}>
+              <div className="portal-alert ok" style={{ marginBottom: 14 }}>
+                <Package size={16} />
+                <span>
+                  Current shelf stock:{' '}
+                  <strong className="mono-num">
+                    {restockMed.stockQty} {restockMed.unit}
+                  </strong>{' '}
+                  → New stock:{' '}
+                  <strong className="mono-num">
+                    {restockMed.stockQty + Math.max(0, Math.round(Number(restockUnits) || 0))}{' '}
+                    {restockMed.unit}
+                  </strong>{' '}
+                  · Total Cost:{' '}
+                  <strong className="mono-num">
+                    {formatNaira(
+                      Math.max(0, Math.round(Number(restockUnits) || 0)) *
+                        Math.max(0, Math.round(Number(restockCost) || 0)),
+                    )}
+                  </strong>
+                </span>
+              </div>
+
+              <div className="studio-cat-pills" style={{ marginBottom: 14 }}>
+                {[10, 20, 50, 100].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className={
+                      Number(restockUnits) === preset ? 'studio-cat-pill active' : 'studio-cat-pill'
+                    }
+                    onClick={() => setRestockUnits(String(preset))}
+                  >
+                    +{preset} {restockMed.unit}
+                  </button>
+                ))}
+              </div>
+
+              <div className="studio-meta-grid">
+                <div className="form-field">
+                  <label htmlFor="grn-units">Units Added ({restockMed.unit}) *</label>
+                  <input
+                    id="grn-units"
+                    type="number"
+                    min={1}
+                    value={restockUnits}
+                    onChange={(e) => setRestockUnits(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="grn-date">Date Added *</label>
+                  <input
+                    id="grn-date"
+                    type="date"
+                    value={restockDate}
+                    onChange={(e) => setRestockDate(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="grn-supplier">Supplier / Distributor *</label>
+                  <input
+                    id="grn-supplier"
+                    type="text"
+                    placeholder="e.g. Fidson Distributor Kano"
+                    value={restockSupplier}
+                    onChange={(e) => setRestockSupplier(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="grn-invoice">Invoice / Waybill Ref</label>
+                  <input
+                    id="grn-invoice"
+                    type="text"
+                    placeholder="e.g. INV-2026-4412"
+                    value={restockInvoice}
+                    onChange={(e) => setRestockInvoice(e.target.value)}
+                  />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="grn-batch">Batch / Lot Number *</label>
+                  <input
+                    id="grn-batch"
+                    type="text"
+                    value={restockBatch}
+                    onChange={(e) => setRestockBatch(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="grn-expiry">Expiry Date *</label>
+                  <input
+                    id="grn-expiry"
+                    type="date"
+                    value={restockExpiry}
+                    onChange={(e) => setRestockExpiry(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="grn-cost">Unit Buying Cost (₦)</label>
+                  <input
+                    id="grn-cost"
+                    type="number"
+                    min={0}
+                    value={restockCost}
+                    onChange={(e) => setRestockCost(e.target.value)}
+                  />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="grn-price">Selling Price (₦)</label>
+                  <input
+                    id="grn-price"
+                    type="number"
+                    min={0}
+                    value={restockPrice}
+                    onChange={(e) => setRestockPrice(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="form-field" style={{ marginTop: 10 }}>
+                <label htmlFor="grn-notes">Receiving Notes / Quality Check</label>
+                <input
+                  id="grn-notes"
+                  type="text"
+                  placeholder="e.g. Seals intact, NAFDAC verified, carton checked"
+                  value={restockNotes}
+                  onChange={(e) => setRestockNotes(e.target.value)}
+                />
+              </div>
+
+              <div className="studio-modal-foot">
+                <button
+                  type="button"
+                  className="btn-portal-ghost"
+                  onClick={() => setRestockMed(null)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn-login-submit inline">
+                  <CheckCircle2 size={15} />
+                  <span>Record Stock Intake</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -177,9 +177,10 @@ export const apiBridge = {
     if (!token) {
       throw new Error('Sign in while online first so your MySQL API token is active.')
     }
-    const [medicines, sales] = await Promise.all([
+    const [medicines, sales, stockIntakes] = await Promise.all([
       pharmacyDb.listMedicines(),
       pharmacyDb.listSales(),
+      pharmacyDb.listStockIntakes(),
     ])
     const res = await fetch(`${API_BASE}/api/pharmacy/sync`, {
       method: 'POST',
@@ -187,7 +188,7 @@ export const apiBridge = {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ medicines, sales }),
+      body: JSON.stringify({ medicines, sales, stockIntakes }),
     })
     if (!res.ok) {
       const errBody = (await res.json().catch(() => ({}))) as { error?: string }
