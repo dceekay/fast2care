@@ -79,6 +79,7 @@ const NAV_ITEMS: readonly PortalNavItem[] = [
   },
   { to: '/portal/studio', label: 'Lab Studio', icon: 'spark', permission: 'lab.templates' },
   { to: '/portal/pharmacy', label: 'Pharmacy', icon: 'pill', permission: 'pharmacy.read' },
+  { to: '/portal/expenses', label: 'Expenses & Supplies', icon: 'layers', permission: 'users.manage' },
   { to: '/portal/audit', label: 'Audit Oversight', icon: 'shieldCheck', permission: 'audit.review' },
   { to: '/portal/users', label: 'Staff & Roles', icon: 'lock', permission: 'users.manage' },
 ] as const

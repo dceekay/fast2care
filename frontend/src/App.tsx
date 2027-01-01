@@ -7,6 +7,7 @@ import { useAuth } from './context/useAuth'
 import { PortalLayout } from './layouts/PortalLayout'
 import { AdminDashboardPage } from './pages/AdminDashboardPage'
 import { AuditorPage } from './pages/AuditorPage'
+import { ExpensesAndSuppliesPage } from './pages/ExpensesAndSuppliesPage'
 import { LabStudioPage } from './pages/LabStudioPage'
 import { LaboratoryPage } from './pages/LaboratoryPage'
 import { LandingPage } from './pages/LandingPage'
@@ -131,6 +132,14 @@ function App() {
             element={
               <ProtectedRoute permission="pharmacy.read">
                 <PharmacyPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/portal/expenses"
+            element={
+              <ProtectedRoute permission="users.manage">
+                <ExpensesAndSuppliesPage />
               </ProtectedRoute>
             }
           />

@@ -186,3 +186,34 @@ CREATE TABLE IF NOT EXISTS pharmacy_stock_intakes (
   INDEX idx_intake_date (date_added),
   INDEX idx_intake_created (created_at)
 );
+
+
+CREATE TABLE IF NOT EXISTS facility_expenses (
+  id VARCHAR(64) PRIMARY KEY,
+  voucher_no VARCHAR(40) NOT NULL UNIQUE,
+  expense_date VARCHAR(20) NOT NULL,
+  category VARCHAR(64) NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  reason TEXT NOT NULL,
+  amount_ngn INT NOT NULL,
+  payment_method VARCHAR(24) NOT NULL DEFAULT 'cash',
+  paid_to VARCHAR(160) NOT NULL DEFAULT '',
+  recorded_by VARCHAR(160) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_exp_date (expense_date),
+  INDEX idx_exp_created (created_at)
+);
+
+CREATE TABLE IF NOT EXISTS facility_supplies (
+  id VARCHAR(64) PRIMARY KEY,
+  code VARCHAR(32) NOT NULL UNIQUE,
+  name VARCHAR(200) NOT NULL,
+  category VARCHAR(64) NOT NULL,
+  department VARCHAR(64) NOT NULL,
+  unit VARCHAR(40) NOT NULL DEFAULT 'Pack',
+  stock_qty INT NOT NULL DEFAULT 0,
+  reorder_level INT NOT NULL DEFAULT 3,
+  unit_cost_ngn INT NOT NULL DEFAULT 0,
+  last_restocked_at VARCHAR(20) NOT NULL DEFAULT '',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);

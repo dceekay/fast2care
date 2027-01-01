@@ -8,6 +8,7 @@ import { useAuth } from '../context/useAuth'
 import { formatNaira } from '../data/labTests'
 import { LIMS_DATA_UPDATED_EVENT, limsStore } from '../services/limsStore'
 import { sendAppNotification } from '../services/notifications'
+import { OPS_DATA_UPDATED_EVENT, opsStore, type ExpenseRecord } from '../services/opsStore'
 import {
   pharmacyDb,
   type PharmacyMedicine,
@@ -50,6 +51,7 @@ export function AuditorPage() {
   const [medicines, setMedicines] = useState<PharmacyMedicine[]>([])
   const [sales, setSales] = useState<PharmacySale[]>([])
   const [stockIntakes, setStockIntakes] = useState<PharmacyStockIntake[]>([])
+  const [expenses, setExpenses] = useState<ExpenseRecord[]>(() => opsStore.listExpenses())
   const [requests, setRequests] = useState<LabRequest[]>(() => limsStore.listRequests())
   const [audits, setAudits] = useState<AuditRecord[]>(() => limsStore.listAuditRecords())
   const [logs, setLogs] = useState<ActivityLogItem[]>(() => limsStore.listActivityLogs())
@@ -71,6 +73,7 @@ export function AuditorPage() {
     setRequests(limsStore.listRequests())
     setAudits(limsStore.listAuditRecords())
     setLogs(limsStore.listActivityLogs())
+    setExpenses(opsStore.listExpenses())
   }, [])
 
   useEffect(() => {
@@ -92,9 +95,11 @@ export function AuditorPage() {
     }
     void loadPharmacy()
     window.addEventListener(LIMS_DATA_UPDATED_EVENT, refreshSyncStores)
+    window.addEventListener(OPS_DATA_UPDATED_EVENT, refreshSyncStores)
     return () => {
       cancelled = true
       window.removeEventListener(LIMS_DATA_UPDATED_EVENT, refreshSyncStores)
+      window.removeEventListener(OPS_DATA_UPDATED_EVENT, refreshSyncStores)
     }
   }, [refreshSyncStores])
 
@@ -146,8 +151,21 @@ export function AuditorPage() {
       createdAt: i.createdAt,
     }))
 
+    const expenseTx: UnifiedTransaction[] = expenses.map((e) => ({
+      key: `inventory_stock:${e.id}`,
+      targetType: 'inventory_stock',
+      targetId: e.id,
+      refCode: e.voucherNo,
+      title: `Expense — ${e.title} (${e.category})`,
+      subtitle: `Date: ${e.date} · Reason: ${e.reason} · Paid to: ${e.paidTo}`,
+      staffName: e.recordedBy,
+      paymentMethod: `EXP · ${e.paymentMethod.toUpperCase()}`,
+      amountNgn: e.amountNgn,
+      createdAt: e.createdAt,
+    }))
+
     const q = search.trim().toLowerCase()
-    return [...rxTx, ...labTx, ...intakeTx]
+    return [...rxTx, ...labTx, ...intakeTx, ...expenseTx]
       .filter((tx) => {
         if (!q) return true
         return (
@@ -158,7 +176,7 @@ export function AuditorPage() {
         )
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  }, [sales, requests, stockIntakes, search])
+  }, [sales, requests, stockIntakes, expenses, search])
 
   const filteredMeds = useMemo(() => {
     const q = search.trim().toLowerCase()

@@ -1,5 +1,6 @@
 import type { LabRequest, PatientRecord } from '../types/lims'
 import { limsStore } from './limsStore'
+import { opsStore } from './opsStore'
 import { pharmacyDb } from './pharmacyDb'
 import {
   applyServerPharmacyShift,
@@ -316,6 +317,28 @@ export const apiBridge = {
     }
   },
 
+  async syncOpsToMySql(): Promise<{ syncedExpenses: number; syncedSupplies: number }> {
+    const token = this.getToken()
+    if (!token) return { syncedExpenses: 0, syncedSupplies: 0 }
+    try {
+      const expenses = opsStore.listExpenses()
+      const supplies = opsStore.listSupplies()
+      const res = await fetch(`${API_BASE}/api/ops/sync`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ expenses, supplies }),
+      })
+      if (!res.ok) return { syncedExpenses: 0, syncedSupplies: 0 }
+      opsStore.markExpensesSynced()
+      return (await res.json()) as { syncedExpenses: number; syncedSupplies: number }
+    } catch {
+      return { syncedExpenses: 0, syncedSupplies: 0 }
+    }
+  },
+
   async syncAllToMySql(canSyncPharmacy: boolean): Promise<{
     syncedMedicines: number
     syncedSales: number
@@ -328,6 +351,9 @@ export const apiBridge = {
       const rx = await this.syncPharmacyToMySql()
       syncedMedicines = rx.syncedMedicines
       syncedSales = rx.syncedSales
+    }
+    if (opsStore.getPendingCount() > 0) {
+      await this.syncOpsToMySql()
     }
     const audit = await this.syncAuditToMySql()
     return {

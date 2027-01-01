@@ -1639,5 +1639,144 @@ export function createLimsRouter(pool: Pool, config: AppConfig) {
     }
   });
 
+  // --- EXPENSES & FACILITY SUPPLIES SYNC ---
+  router.get(
+    "/ops/expenses",
+    requireAuth,
+    requirePerm(["users.manage", "audit.review"]),
+    async (_req, res, next) => {
+      try {
+        const [rows] = await pool.query<RowDataPacket[]>(
+          "SELECT * FROM facility_expenses ORDER BY expense_date DESC, created_at DESC LIMIT 300",
+        );
+        res.json({
+          expenses: rows.map((r) => ({
+            id: String(r.id),
+            voucherNo: String(r.voucher_no),
+            date: String(r.expense_date),
+            category: String(r.category),
+            title: String(r.title),
+            reason: String(r.reason),
+            amountNgn: Number(r.amount_ngn),
+            paymentMethod: String(r.payment_method),
+            paidTo: String(r.paid_to ?? ""),
+            recordedBy: String(r.recorded_by),
+            syncStatus: "synced" as const,
+            createdAt: new Date(r.created_at).toISOString(),
+          })),
+        });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.get(
+    "/ops/supplies",
+    requireAuth,
+    requirePerm(["users.manage", "audit.review"]),
+    async (_req, res, next) => {
+      try {
+        const [rows] = await pool.query<RowDataPacket[]>(
+          "SELECT * FROM facility_supplies ORDER BY name ASC",
+        );
+        res.json({
+          supplies: rows.map((r) => ({
+            id: String(r.id),
+            code: String(r.code),
+            name: String(r.name),
+            category: String(r.category),
+            department: String(r.department),
+            unit: String(r.unit),
+            stockQty: Number(r.stock_qty),
+            reorderLevel: Number(r.reorder_level),
+            unitCostNgn: Number(r.unit_cost_ngn),
+            lastRestockedAt: String(r.last_restocked_at ?? ""),
+            updatedAt: new Date(r.updated_at).toISOString(),
+          })),
+        });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.post(
+    "/ops/sync",
+    requireAuth,
+    requirePerm("users.manage"),
+    async (req, res, next) => {
+      const conn = await pool.getConnection();
+      try {
+        const body = z
+          .object({
+            expenses: z.array(z.record(z.string(), z.unknown())).optional().default([]),
+            supplies: z.array(z.record(z.string(), z.unknown())).optional().default([]),
+          })
+          .parse(req.body);
+
+        await conn.beginTransaction();
+        let syncedExpenses = 0;
+        for (const e of body.expenses) {
+          const createdDate =
+            typeof e.createdAt === "string" && !Number.isNaN(Date.parse(e.createdAt))
+              ? new Date(e.createdAt)
+              : new Date();
+          const [ins] = await conn.query(
+            `INSERT IGNORE INTO facility_expenses
+             (id, voucher_no, expense_date, category, title, reason, amount_ngn, payment_method, paid_to, recorded_by, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              String(e.id),
+              String(e.voucherNo),
+              String(e.date ?? createdDate.toISOString().slice(0, 10)),
+              String(e.category ?? "Other"),
+              String(e.title ?? "Expense"),
+              String(e.reason ?? ""),
+              Number(e.amountNgn ?? 0),
+              String(e.paymentMethod ?? "cash"),
+              String(e.paidTo ?? ""),
+              String(e.recordedBy ?? "Admin"),
+              createdDate,
+            ],
+          );
+          if ((ins as { affectedRows?: number }).affectedRows) syncedExpenses += 1;
+        }
+
+        for (const s of body.supplies) {
+          await conn.query(
+            `INSERT INTO facility_supplies
+             (id, code, name, category, department, unit, stock_qty, reorder_level, unit_cost_ngn, last_restocked_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               name = VALUES(name), category = VALUES(category), department = VALUES(department),
+               unit = VALUES(unit), stock_qty = VALUES(stock_qty), reorder_level = VALUES(reorder_level),
+               unit_cost_ngn = VALUES(unit_cost_ngn), last_restocked_at = VALUES(last_restocked_at)`,
+            [
+              String(s.id),
+              String(s.code),
+              String(s.name),
+              String(s.category ?? "Other"),
+              String(s.department ?? "General Facility"),
+              String(s.unit ?? "Pack"),
+              Number(s.stockQty ?? 0),
+              Number(s.reorderLevel ?? 3),
+              Number(s.unitCostNgn ?? 0),
+              String(s.lastRestockedAt ?? ""),
+            ],
+          );
+        }
+
+        await conn.commit();
+        res.json({ status: "synced", syncedExpenses, syncedSupplies: body.supplies.length });
+      } catch (err) {
+        await conn.rollback();
+        next(err);
+      } finally {
+        conn.release();
+      }
+    },
+  );
+
   return router;
 }

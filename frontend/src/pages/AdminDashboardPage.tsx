@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { Icon } from '../components/ui/Icon'
 import { formatNaira } from '../data/labTests'
 import { LIMS_DATA_UPDATED_EVENT, limsStore } from '../services/limsStore'
+import { OPS_DATA_UPDATED_EVENT, opsStore, type ExpenseRecord } from '../services/opsStore'
 import {
   pharmacyDb,
   type PharmacyMedicine,
@@ -80,6 +81,7 @@ export function AdminDashboardPage() {
   const [medicines, setMedicines] = useState<PharmacyMedicine[]>([])
   const [sales, setSales] = useState<PharmacySale[]>([])
   const [stockIntakes, setStockIntakes] = useState<PharmacyStockIntake[]>([])
+  const [expenses, setExpenses] = useState<ExpenseRecord[]>(() => opsStore.listExpenses())
 
   const refreshSync = useCallback(() => {
     setRequests(limsStore.listRequests())
@@ -87,6 +89,7 @@ export function AdminDashboardPage() {
     setTemplatesCount(limsStore.listTemplates().length)
     setAudits(limsStore.listAuditRecords())
     setLogs(limsStore.listActivityLogs())
+    setExpenses(opsStore.listExpenses())
   }, [])
 
   useEffect(() => {
@@ -108,9 +111,11 @@ export function AdminDashboardPage() {
     }
     void loadPharmacy()
     window.addEventListener(LIMS_DATA_UPDATED_EVENT, refreshSync)
+    window.addEventListener(OPS_DATA_UPDATED_EVENT, refreshSync)
     return () => {
       cancelled = true
       window.removeEventListener(LIMS_DATA_UPDATED_EVENT, refreshSync)
+      window.removeEventListener(OPS_DATA_UPDATED_EVENT, refreshSync)
     }
   }, [refreshSync])
 
@@ -322,6 +327,27 @@ export function AdminDashboardPage() {
           <small>
             {analytics.filteredReqsCount} test(s) · Discounts{' '}
             {formatNaira(analytics.totalDiscounts)}
+          </small>
+        </div>
+
+        <div className="dash-kpi-card">
+          <span>Expenses ({timeframe})</span>
+          <strong className="mono-num">
+            {formatNaira(
+              expenses
+                .filter((e) => isInTimeframe(`${e.date}T12:00:00.000Z`, timeframe, nowMs))
+                .reduce((sum, e) => sum + e.amountNgn, 0),
+            )}
+          </strong>
+          <small>
+            Net:{' '}
+            {formatNaira(
+              analytics.combinedRevenue -
+                expenses
+                  .filter((e) => isInTimeframe(`${e.date}T12:00:00.000Z`, timeframe, nowMs))
+                  .reduce((sum, e) => sum + e.amountNgn, 0),
+            )}{' '}
+            · <Link to="/portal/expenses">Open Ledger →</Link>
           </small>
         </div>
 
